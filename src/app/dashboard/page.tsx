@@ -28,9 +28,14 @@ const DisputeDialog = dynamic(() =>
 );
 import { useWallet } from '@/components/WalletProvider';
 import { useProtocolStatus } from '@/components/ProtocolStatusProvider';
-import { getActionPauseReason, isActionBlocked } from '@/lib/soroban/protocol-policy';
+import {
+  COVERAGE_WARNING_MESSAGE,
+  getActionPauseReason,
+  isActionBlocked,
+  isPayoutUncovered,
+} from '@/lib/soroban/protocol-policy';
 import { useProtocolParams } from '@/lib/protocol';
-import { TxError } from '@/lib/soroban/errors';
+import { CONTRACT_ERRORS, EscrowErrorCode, TxError } from '@/lib/soroban/errors';
 import { YieldCoverageChip } from '@/components/YieldCoverageChip';
 import { fetchXlmBalance } from '@/lib/wallet';
 import { shortAddress } from '@/lib/format';
@@ -53,6 +58,13 @@ interface ExitSuccessNotice {
   asset: string;
   exitAmount: bigint;
   penaltyAmount: bigint;
+  transactionHash: string;
+}
+
+interface SettlementSuccessNotice {
+  commitmentId: string;
+  asset: string;
+  settlementAmount: bigint;
   transactionHash: string;
 }
 
@@ -92,6 +104,9 @@ export default function DashboardPage() {
   const [exitPending, setExitPending] = useState(false);
   const [exitError, setExitError] = useState<unknown>(null);
   const [exitResult, setExitResult] = useState<ExitSuccessNotice | null>(null);
+  const [settlingIds, setSettlingIds] = useState<ReadonlySet<string>>(new Set());
+  const [settleError, setSettleError] = useState<unknown>(null);
+  const [settleResult, setSettleResult] = useState<SettlementSuccessNotice | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null);
   const [recentEvents, setRecentEvents] = useState<DecodedEscrowEvent[]>([]);
@@ -353,6 +368,70 @@ export default function DashboardPage() {
     }
   }
 
+  async function handleSettle(c: Commitment) {
+    setSettleError(null);
+
+    const isOnChain = !c.demo && /^\d+$/.test(c.id);
+    if (!isOnChain) {
+      update(c.id, { status: 'settled' });
+      setAnnouncement(`Commitment ${c.id} settled`);
+      return;
+    }
+
+    const accruedYield = BigInt(c.accrued_yield ?? c.accruedYield ?? projectedYield(c));
+    if (
+      protocolStatus.status === 'ok' &&
+      isPayoutUncovered(accruedYield, protocolStatus.yieldPool)
+    ) {
+      const contractError = CONTRACT_ERRORS[EscrowErrorCode.InsufficientYieldPool];
+      setSettleError(
+        new TxError('contract', COVERAGE_WARNING_MESSAGE, {
+          code: EscrowErrorCode.InsufficientYieldPool,
+          hint: contractError.hint,
+        }),
+      );
+      setAnnouncement(`Commitment ${c.id} was not settled. ${COVERAGE_WARNING_MESSAGE}`);
+      return;
+    }
+
+    if (!address || c.owner !== address) {
+      setSettleError(
+        new TxError('rejected', 'Connect the wallet that owns this commitment to settle it.'),
+      );
+      setAnnouncement(`Commitment ${c.id} was not settled. Connect the owner wallet.`);
+      return;
+    }
+
+    setSettlingIds((prev) => new Set(prev).add(c.id));
+    try {
+      const { settleCommitment } = await import('@/lib/soroban/escrow');
+      const result = await settleCommitment({ commitmentId: c.id, caller: address });
+      update(c.id, {
+        status: 'settled',
+        settlementAmount: result.settlementAmount.toString(),
+        settlementTxHash: result.transactionHash,
+      });
+      setSettleResult({
+        commitmentId: c.id,
+        asset: c.asset,
+        settlementAmount: result.settlementAmount,
+        transactionHash: result.transactionHash,
+      });
+      setAnnouncement(
+        `Commitment ${c.id} settled: ${formatAmount(result.settlementAmount)} ${c.asset} paid`,
+      );
+    } catch (err) {
+      setSettleError(err);
+      setAnnouncement(`Commitment ${c.id} was not settled.`);
+    } finally {
+      setSettlingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(c.id);
+        return next;
+      });
+    }
+  }
+
   function handleReportProblem(c: Commitment) {
     setDisputeError(null);
     setDisputeDialog(c);
@@ -539,11 +618,12 @@ export default function DashboardPage() {
               (st === 'active' && maturityOf(c) - Date.now() <= 7 * 86_400_000);
             const isOnChain = !c.demo;
             const accruedYield = BigInt(c.accrued_yield ?? c.accruedYield ?? projectedYield(c));
-            const showCoverageWarning =
+            const payoutUncovered =
               isOnChain &&
-              isNearOrMatured &&
               protocolStatus.status === 'ok' &&
-              protocolStatus.yieldPool < accruedYield;
+              isPayoutUncovered(accruedYield, protocolStatus.yieldPool);
+            const showCoverageWarning = isNearOrMatured && payoutUncovered;
+            const settleBlocked = st === 'matured' && /^\d+$/.test(c.id) && payoutUncovered;
 
             return (
               <article className="card commit" key={c.id}>
@@ -590,15 +670,21 @@ export default function DashboardPage() {
                   </div>
                   <div className="row wrap" style={{ alignItems: 'center', gap: '8px' }}>
                     {!frozen && st === 'matured' && (
-                      <button
-                        className="btn btn-primary"
-                        onClick={() => {
-                          update(c.id, { status: 'settled' });
-                          setAnnouncement(`Commitment ${c.id} settled`);
-                        }}
-                      >
-                        Settle
-                      </button>
+                      <div className="row wrap" style={{ alignItems: 'center', gap: '8px' }}>
+                        <button
+                          className="btn btn-primary"
+                          disabled={settlingIds.has(c.id) || settleBlocked}
+                          title={settleBlocked ? COVERAGE_WARNING_MESSAGE : undefined}
+                          onClick={() => void handleSettle(c)}
+                        >
+                          {settlingIds.has(c.id) ? 'Settling...' : 'Settle'}
+                        </button>
+                        {settleBlocked && (
+                          <span className="err small" role="status">
+                            {COVERAGE_WARNING_MESSAGE}
+                          </span>
+                        )}
+                      </div>
                     )}
                     {!frozen && st === 'active' && (
                       <div className="row wrap" style={{ alignItems: 'center', gap: '8px' }}>
@@ -691,7 +777,27 @@ export default function DashboardPage() {
                     : st === 'matured'
                       ? `Matured. Projected payout ${formatAmount(BigInt(c.amount) + projectedYield(c))} ${c.asset}`
                       : st === 'settled'
-                        ? `Settled with ${formatAmount(projectedYield(c))} ${c.asset} yield`
+                        ? c.settlementAmount !== undefined ? (
+                            <>
+                              Settled with {formatAmount(BigInt(c.settlementAmount))} {c.asset} paid
+                              {c.settlementTxHash && (
+                                <>
+                                  {' '}
+                                  &middot;{' '}
+                                  <a
+                                    href={explorerTx(c.settlementTxHash)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="link"
+                                  >
+                                    View transaction
+                                  </a>
+                                </>
+                              )}
+                            </>
+                          ) : (
+                            `Settled with ${formatAmount(projectedYield(c))} ${c.asset} yield`
+                          )
                         : st === 'disputed' || st === 'violated'
                           ? `Frozen. Only the operator can release or refund the funds after resolving the dispute.`
                           : c.exitPenaltyAmount !== undefined
@@ -802,6 +908,44 @@ export default function DashboardPage() {
             className="btn btn-ghost btn-sm"
             style={{ marginLeft: '10px' }}
             onClick={() => setExitError(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {settleResult != null && (
+        <div className="notice" role="status">
+          <div className="row between wrap">
+            <span>
+              Commitment #{settleResult.commitmentId} settled:{' '}
+              {formatAmount(settleResult.settlementAmount)} {settleResult.asset} paid.{' '}
+              <a
+                href={explorerTx(settleResult.transactionHash)}
+                target="_blank"
+                rel="noreferrer"
+                className="link"
+              >
+                View transaction
+              </a>
+            </span>
+            <button
+              className="btn btn-ghost btn-sm"
+              onClick={() => setSettleResult(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {settleError != null && (
+        <div className="row between wrap">
+          <TxErrorNotice error={settleError} />
+          <button
+            className="btn btn-ghost btn-sm"
+            style={{ marginLeft: '10px' }}
+            onClick={() => setSettleError(null)}
           >
             Dismiss
           </button>

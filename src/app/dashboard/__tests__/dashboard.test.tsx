@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Commitment } from '@/lib/commitments';
 import DashboardPage from '../page';
-import { getDispute, openDispute, earlyExitCommitment } from '@/lib/soroban/escrow';
+import { getDispute, openDispute, earlyExitCommitment, settleCommitment } from '@/lib/soroban/escrow';
 import { useProtocolParams } from '@/lib/protocol';
 import { useProtocolStatus } from '@/components/ProtocolStatusProvider';
 import { TxError } from '@/lib/soroban/errors';
@@ -41,6 +41,7 @@ vi.mock('@/lib/soroban/escrow', async (importOriginal) => {
     getDispute: vi.fn(),
     openDispute: vi.fn(),
     earlyExitCommitment: vi.fn(),
+    settleCommitment: vi.fn(),
     MAX_DISPUTE_REASON: 1000,
   };
 });
@@ -74,6 +75,7 @@ const base = {
 let seed: Commitment[] = [];
 
 beforeEach(() => {
+  vi.clearAllMocks();
   vi.mocked(syncOwnerCommitments).mockResolvedValue({ commitments: [], syncedAt: Date.now() });
   seed = [
     { ...base, id: 'CMT-DISPUTED', amount: '5000000000', durationDays: 30, createdAt: now - 10 * DAY, status: 'disputed' } as Commitment,
@@ -86,6 +88,11 @@ beforeEach(() => {
     exitAmount: 9_500_000_000n,
     penaltyAmount: 500_000_000n,
     finalStatus: 'Exited',
+  });
+  vi.mocked(settleCommitment).mockResolvedValue({
+    transactionHash: 'settle-tx-hash',
+    settlementAmount: 5_250_000_000n,
+    finalStatus: 'SETTLED',
   });
   vi.mocked(useProtocolParams).mockReturnValue({
     params: {
@@ -368,5 +375,107 @@ describe('dashboard on-chain early exit', () => {
     const card = screen.getByText('#42').closest('.commit')!;
     expect(card.textContent).toContain('active');
     expect(card.textContent).not.toContain('exited');
+  });
+});
+
+describe('dashboard on-chain settlement', () => {
+  const matured = (overrides: Partial<Commitment> = {}): Commitment =>
+    ({
+      ...base,
+      id: '42',
+      amount: '5000000000',
+      durationDays: 10,
+      createdAt: now - 20 * DAY,
+      status: 'active',
+      accrued_yield: '250000000',
+      ...overrides,
+    }) as Commitment;
+
+  it('settles on-chain and shows the exact payout and explorer link', async () => {
+    const user = userEvent.setup();
+    seed = [matured()];
+    vi.mocked(settleCommitment).mockResolvedValue({
+      transactionHash: 'settle-tx-123',
+      settlementAmount: 5_250_000_000n,
+      finalStatus: 'SETTLED',
+    });
+
+    render(<DashboardPage />);
+    await screen.findByText('#42');
+    await user.click(screen.getByRole('button', { name: 'Settle' }));
+
+    await waitFor(() =>
+      expect(settleCommitment).toHaveBeenCalledWith({
+        commitmentId: '42',
+        caller: 'GCALLER',
+      }),
+    );
+
+    await waitFor(() => {
+      const card = screen.getByText('#42').closest('.commit') as HTMLElement;
+      expect(card.textContent).toContain('settled');
+      expect(card.textContent).toContain('525 USDC paid');
+      const link = within(card).getByRole('link', { name: 'View transaction' });
+      expect(link.getAttribute('href')).toContain('settle-tx-123');
+    });
+    expect(
+      screen.getAllByRole('status').some((s) => s.textContent?.includes('525 USDC paid')),
+    ).toBe(true);
+  });
+
+  it('keeps the row matured when signing is rejected', async () => {
+    const user = userEvent.setup();
+    seed = [matured()];
+    vi.mocked(settleCommitment).mockRejectedValue(
+      new TxError('rejected', 'User declined signature.'),
+    );
+
+    render(<DashboardPage />);
+    await screen.findByText('#42');
+    await user.click(screen.getByRole('button', { name: 'Settle' }));
+
+    await waitFor(() => expect(settleCommitment).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole('alert')).toBeDefined());
+
+    const card = screen.getByText('#42').closest('.commit')!;
+    expect(card.textContent).toContain('matured');
+    expect(card.textContent).not.toContain('settled');
+  });
+
+  it('disables Settle and shows the coverage warning when the payout is uncovered', async () => {
+    const user = userEvent.setup();
+    seed = [matured()];
+    vi.mocked(useProtocolStatus).mockReturnValue({
+      status: 'ok',
+      paused: false,
+      yieldPool: 0n,
+      fetchedAt: Date.now(),
+      refresh: vi.fn(),
+    });
+
+    render(<DashboardPage />);
+    await screen.findByText('#42');
+    const button = screen.getByRole('button', { name: 'Settle' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.getAllByText(/Yield pool currently cannot cover this payout/).length).toBeGreaterThan(0);
+
+    await user.click(button);
+    expect(settleCommitment).not.toHaveBeenCalled();
+    expect(screen.getByText('#42').closest('.commit')!.textContent).toContain('matured');
+  });
+
+  it('settles demo commitments locally without a contract call', async () => {
+    const user = userEvent.setup();
+    seed = [matured({ id: 'demo-1', demo: true })];
+
+    render(<DashboardPage />);
+    await screen.findByText('demo-1');
+    await user.click(screen.getByRole('button', { name: 'Settle' }));
+
+    expect(settleCommitment).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByRole('status').some((s) => s.textContent === 'Commitment demo-1 settled'),
+    ).toBe(true);
+    expect(screen.getByText('demo-1').closest('.commit')!.textContent).toContain('settled');
   });
 });
