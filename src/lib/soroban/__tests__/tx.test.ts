@@ -98,6 +98,23 @@ describe('invokeContract', () => {
     expect(mockPollTransaction).toHaveBeenCalledWith('tx-hash', { attempts: 60 });
   });
 
+  it('exposes the decoded contract return value alongside the transaction hash', async () => {
+    mockPollTransaction.mockResolvedValue({
+      status: 'SUCCESS',
+      resultXdr: '',
+      returnValue: nativeToScVal({ settlement_amount: 100n, final_status: 'SETTLED' }),
+    });
+
+    const res = await invokeContract({
+      method: 'settle_commitment',
+      args: [],
+      source: 'GCALLER',
+      signer: 'GCALLER',
+    });
+    expect(res.transactionHash).toBe('tx-hash');
+    expect(res.decodedReturnValue).toEqual({ settlement_amount: 100n, final_status: 'SETTLED' });
+  });
+
   it('throws when wallet is not connected', async () => {
     vi.mocked(isConnected).mockResolvedValue(false);
     await expect(
