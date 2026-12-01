@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { Keypair, nativeToScVal } from '@stellar/stellar-sdk';
+import { Keypair, nativeToScVal, scValToNative } from '@stellar/stellar-sdk';
 import {
   openDispute,
   getDispute,
+  resolveDispute,
+  decodeDisputeRecord,
   DisputeCategory,
   decodePendingTransfer,
   getPendingOwner,
@@ -123,6 +125,109 @@ describe('getDispute', () => {
     } as any);
     const record = await getDispute('1');
     expect(record?.reasonCategory).toBe(DisputeCategory.Other);
+  });
+});
+
+describe('resolveDispute', () => {
+  it('rejects non-on-chain commitment ids', async () => {
+    await expect(
+      resolveDispute({ commitmentId: 'not-a-number', caller, releaseToOwner: true }),
+    ).rejects.toThrow(/not on-chain/);
+    expect(invokeContract).not.toHaveBeenCalled();
+  });
+
+  it('rejects empty caller address', async () => {
+    await expect(
+      resolveDispute({ commitmentId: '7', caller: '   ', releaseToOwner: true }),
+    ).rejects.toThrow(/admin wallet address is required/i);
+    expect(invokeContract).not.toHaveBeenCalled();
+  });
+
+  it('sends resolve_dispute(id, true) and decodes i128 payout when releasing to owner', async () => {
+    vi.mocked(invokeContract).mockResolvedValue({
+      transactionHash: 'tx-resolve-release',
+      returnValue: nativeToScVal(10_500_000_000n, { type: 'i128' }),
+    });
+
+    const result = await resolveDispute({
+      commitmentId: '42',
+      caller,
+      releaseToOwner: true,
+    });
+
+    expect(invokeContract).toHaveBeenCalledTimes(1);
+    const call = vi.mocked(invokeContract).mock.calls[0]![0];
+    expect(call.method).toBe('resolve_dispute');
+    expect(call.source).toBe(caller);
+    expect(call.signer).toBe(caller);
+    expect(call.args).toHaveLength(2);
+    expect(scValToNative(call.args[0]!)).toBe(42n);
+    expect(scValToNative(call.args[1]!)).toBe(true);
+    expect(result).toEqual({
+      transactionHash: 'tx-resolve-release',
+      releaseToOwner: true,
+      paidAmount: 10_500_000_000n,
+    });
+  });
+
+  it('sends resolve_dispute(id, false) and decodes i128 refund when refunding with penalty', async () => {
+    vi.mocked(invokeContract).mockResolvedValue({
+      transactionHash: 'tx-resolve-refund',
+      returnValue: nativeToScVal(9_500_000_000n, { type: 'i128' }),
+    });
+
+    const result = await resolveDispute({
+      commitmentId: '99',
+      caller,
+      releaseToOwner: false,
+    });
+
+    expect(invokeContract).toHaveBeenCalledTimes(1);
+    const call = vi.mocked(invokeContract).mock.calls[0]![0];
+    expect(call.method).toBe('resolve_dispute');
+    expect(call.source).toBe(caller);
+    expect(call.signer).toBe(caller);
+    expect(call.args).toHaveLength(2);
+    expect(scValToNative(call.args[0]!)).toBe(99n);
+    expect(scValToNative(call.args[1]!)).toBe(false);
+    expect(result).toEqual({
+      transactionHash: 'tx-resolve-refund',
+      releaseToOwner: false,
+      paidAmount: 9_500_000_000n,
+    });
+  });
+
+  it('returns paidAmount: null when returnValue is omitted', async () => {
+    vi.mocked(invokeContract).mockResolvedValue({
+      transactionHash: 'tx-resolve-no-retval',
+    });
+
+    const result = await resolveDispute({
+      commitmentId: '12',
+      caller,
+      releaseToOwner: true,
+    });
+
+    expect(result).toEqual({
+      transactionHash: 'tx-resolve-no-retval',
+      releaseToOwner: true,
+      paidAmount: null,
+    });
+  });
+
+  it('exports decodeDisputeRecord for reuse', () => {
+    const decoded = decodeDisputeRecord({
+      reason_category: DisputeCategory.NonCompliance,
+      reason_text: 'score dropped below threshold',
+      disputed_at: 1700000000n,
+      disputed_by: caller,
+    });
+    expect(decoded).toEqual({
+      reasonCategory: DisputeCategory.NonCompliance,
+      reasonText: 'score dropped below threshold',
+      disputedAt: new Date(1700000000 * 1000),
+      disputedBy: caller,
+    });
   });
 });
 
