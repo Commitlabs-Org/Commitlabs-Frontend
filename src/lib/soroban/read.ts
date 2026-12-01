@@ -290,13 +290,10 @@ export function isNotFoundError(err: unknown): boolean {
 function resolveServerAndContract(
   optionsOrServer?: ReadOptions | SimulationServer,
   explicitContractId?: string,
-): { server: rpc.Server | { simulateTransaction: (tx: any) => Promise<any> }; contractId: string } {
-  const config = getActiveConfig();
-  let server: rpc.Server | { simulateTransaction: (tx: any) => Promise<any> };
-  let contractId = explicitContractId || config.escrowContractId;
 ): { server: SimulationServer; contractId: string } {
+  const config = getActiveConfig();
   let server: SimulationServer;
-  let contractId = explicitContractId || ESCROW_CONTRACT_ID;
+  let contractId = explicitContractId || config.escrowContractId;
 
   if (isRecord(optionsOrServer) && typeof optionsOrServer.simulateTransaction === 'function') {
     server = optionsOrServer;

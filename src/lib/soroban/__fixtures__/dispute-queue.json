@@ -1,0 +1,132 @@
+{
+  "events": [
+    {
+      "id": "evt-dispute-101",
+      "kind": "dispute",
+      "commitmentId": "101",
+      "owner": "GBV4ZDEZg7Q7M6T5X3K4Y2L5J6H7G8F9D0S1A2P3O4I5U6Y7T8R9E0W1",
+      "amount": "1000000000",
+      "description": "Payout mismatch reported by owner",
+      "ledger": 50120,
+      "txHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "at": "2026-11-29T12:00:00.000Z"
+    },
+    {
+      "id": "evt-dispute-102",
+      "kind": "dispute",
+      "commitmentId": "102",
+      "owner": "GCV4ZDEZg7Q7M6T5X3K4Y2L5J6H7G8F9D0S1A2P3O4I5U6Y7T8R9E0W2",
+      "amount": "2500000000",
+      "description": "Already resolved commitment",
+      "ledger": 50110,
+      "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "at": "2026-11-28T10:00:00.000Z"
+    },
+    {
+      "id": "evt-dispute-103",
+      "kind": "dispute",
+      "commitmentId": "103",
+      "owner": "GDV4ZDEZg7Q7M6T5X3K4Y2L5J6H7G8F9D0S1A2P3O4I5U6Y7T8R9E0W3",
+      "amount": "500000000",
+      "description": "Already refunded commitment",
+      "ledger": 50105,
+      "txHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "at": "2026-11-27T09:00:00.000Z"
+    },
+    {
+      "id": "evt-dispute-104",
+      "kind": "dispute",
+      "commitmentId": "104",
+      "owner": "GEV4ZDEZg7Q7M6T5X3K4Y2L5J6H7G8F9D0S1A2P3O4I5U6Y7T8R9E0W4",
+      "amount": "750000000",
+      "description": "<img src=x onerror=alert(1)> malicious reason",
+      "ledger": 50125,
+      "txHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "at": "2026-11-29T15:00:00.000Z"
+    }
+  ],
+  "commitments": {
+    "101": {
+      "id": "101",
+      "owner": "GBV4ZDEZg7Q7M6T5X3K4Y2L5J6H7G8F9D0S1A2P3O4I5U6Y7T8R9E0W1",
+      "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "amount": "1000000000",
+      "accruedYield": "50000000",
+      "risk": "Balanced",
+      "status": "Disputed",
+      "maturity": "1798761600",
+      "penaltyBps": 500,
+      "complianceScore": 92,
+      "createdAt": "1795000000",
+      "metadata": {}
+    },
+    "102": {
+      "id": "102",
+      "owner": "GCV4ZDEZg7Q7M6T5X3K4Y2L5J6H7G8F9D0S1A2P3O4I5U6Y7T8R9E0W2",
+      "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "amount": "2500000000",
+      "accruedYield": "100000000",
+      "risk": "Safe",
+      "status": "Released",
+      "maturity": "1798761600",
+      "penaltyBps": 200,
+      "complianceScore": 100,
+      "createdAt": "1794000000",
+      "metadata": {}
+    },
+    "103": {
+      "id": "103",
+      "owner": "GDV4ZDEZg7Q7M6T5X3K4Y2L5J6H7G8F9D0S1A2P3O4I5U6Y7T8R9E0W3",
+      "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "amount": "500000000",
+      "accruedYield": "0",
+      "risk": "Aggressive",
+      "status": "Refunded",
+      "maturity": "1798761600",
+      "penaltyBps": 1000,
+      "complianceScore": 70,
+      "createdAt": "1793000000",
+      "metadata": {}
+    },
+    "104": {
+      "id": "104",
+      "owner": "GEV4ZDEZg7Q7M6T5X3K4Y2L5J6H7G8F9D0S1A2P3O4I5U6Y7T8R9E0W4",
+      "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "amount": "750000000",
+      "accruedYield": "25000000",
+      "risk": "Balanced",
+      "status": "Disputed",
+      "maturity": "1798761600",
+      "penaltyBps": 350,
+      "complianceScore": 85,
+      "createdAt": "1795500000",
+      "metadata": {}
+    }
+  },
+  "disputes": {
+    "101": {
+      "reasonCategory": 0,
+      "reasonText": "Payout mismatch reported by owner after maturity window.",
+      "disputedAtSeconds": 1795953600,
+      "disputedBy": "GBV4ZDEZg7Q7M6T5X3K4Y2L5J6H7G8F9D0S1A2P3O4I5U6Y7T8R9E0W1"
+    },
+    "102": {
+      "reasonCategory": 4,
+      "reasonText": "Historical resolved dispute",
+      "disputedAtSeconds": 1795860000,
+      "disputedBy": "GCV4ZDEZg7Q7M6T5X3K4Y2L5J6H7G8F9D0S1A2P3O4I5U6Y7T8R9E0W2"
+    },
+    "103": {
+      "reasonCategory": 1,
+      "reasonText": "Historical refunded dispute",
+      "disputedAtSeconds": 1795770000,
+      "disputedBy": "GDV4ZDEZg7Q7M6T5X3K4Y2L5J6H7G8F9D0S1A2P3O4I5U6Y7T8R9E0W3"
+    },
+    "104": {
+      "reasonCategory": 2,
+      "reasonText": "<img src=x onerror=alert(1)> Suspicious settlement request",
+      "disputedAtSeconds": 1795964400,
+      "disputedBy": "GEV4ZDEZg7Q7M6T5X3K4Y2L5J6H7G8F9D0S1A2P3O4I5U6Y7T8R9E0W4"
+    }
+  }
+}

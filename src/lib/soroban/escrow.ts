@@ -50,6 +50,18 @@ export interface OpenDisputeResult {
   transactionHash: string;
 }
 
+export interface ResolveDisputeParams {
+  commitmentId: string;
+  caller: string;
+  releaseToOwner: boolean;
+}
+
+export interface ResolveDisputeResult {
+  transactionHash: string;
+  releaseToOwner: boolean;
+  paidAmount: bigint | null;
+}
+
 export interface EarlyExitParams {
   commitmentId: string;
   caller: string;
@@ -136,7 +148,7 @@ function decodePositional(parts: unknown[]): DisputeRecord {
  * by its Rust field names. Positional and `{ some }` / `{ none }` shapes are
  * tolerated too so the decoder is resilient to SDK/encoder differences.
  */
-function decodeDisputeRecord(value: unknown): DisputeRecord | null {
+export function decodeDisputeRecord(value: unknown): DisputeRecord | null {
   let current: unknown = value;
 
   if (Array.isArray(current)) {
@@ -234,6 +246,58 @@ export async function getDispute(commitmentId: string, source?: string): Promise
   if (result.error || result.result == null) return null;
 
   return decodeDisputeRecord(scValToNative(result.result as unknown as xdr.ScVal));
+}
+
+/**
+ * Admin-only resolution of a disputed commitment via
+ * `resolve_dispute(commitment_id, release_to_owner)`.
+ *
+ * When `releaseToOwner` is `true`, principal (plus accrued yield if matured)
+ * is released to the commitment owner. When `false`, the commitment is
+ * refunded to the owner minus the configured penalty (which goes to the fee
+ * recipient) and accrued yield is forfeited.
+ */
+export async function resolveDispute({
+  commitmentId,
+  caller,
+  releaseToOwner,
+}: ResolveDisputeParams): Promise<ResolveDisputeResult> {
+  const id = toCommitmentId(commitmentId);
+  if (id === null) {
+    throw new TxError('failed', 'This commitment is not on-chain and cannot be resolved.', {
+      hint: 'Only on-chain commitments with a numeric id can be resolved via the contract.',
+    });
+  }
+
+  const trimmedCaller = (caller ?? '').trim();
+  if (!trimmedCaller) {
+    throw new TxError('failed', 'An admin wallet address is required to resolve a dispute.');
+  }
+
+  const res = await invokeContract({
+    method: 'resolve_dispute',
+    args: [
+      nativeToScVal(BigInt(id), { type: 'u64' }),
+      nativeToScVal(Boolean(releaseToOwner), { type: 'bool' }),
+    ],
+    source: trimmedCaller,
+    signer: trimmedCaller,
+  });
+
+  let paidAmount: bigint | null = null;
+  if (res.returnValue) {
+    try {
+      paidAmount = toBigIntAmount(scValToNative(res.returnValue));
+    } catch {
+      paidAmount = null;
+    }
+  }
+
+  return {
+    transactionHash: res.transactionHash,
+    releaseToOwner: Boolean(releaseToOwner),
+    paidAmount,
+  };
 }
 
 function toBigIntAmount(value: unknown): bigint | null {
