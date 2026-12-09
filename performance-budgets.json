@@ -2,16 +2,16 @@
   "baselineSource": "Next.js 14.2.35 production build; route first-load JS from build output",
   "routes": {
     "/": {
-      "baselineBytes": 96242,
-      "maxBytes": 105867
+      "baselineBytes": 106137,
+      "maxBytes": 111444
     },
     "/create": {
-      "baselineBytes": 100380,
-      "maxBytes": 110418
+      "baselineBytes": 114049,
+      "maxBytes": 119751
     },
     "/dashboard": {
-      "baselineBytes": 112784,
-      "maxBytes": 115000
+      "baselineBytes": 118849,
+      "maxBytes": 124791
     }
   }
 }

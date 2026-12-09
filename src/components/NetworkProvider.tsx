@@ -9,7 +9,13 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { config as buildConfig, getActiveConfig, setActiveNetwork, type AppConfig } from '@/lib/config';
+import {
+  config as buildConfig,
+  getActiveConfig,
+  getConfig,
+  setActiveNetwork,
+  type AppConfig,
+} from '@/lib/config';
 import {
   NETWORK_COOKIE,
   NETWORK_STORAGE_KEY,
@@ -39,7 +45,13 @@ function persistNetwork(network: NetworkId): void {
 
 export function NetworkProvider({ children }: { children: React.ReactNode }) {
   const [network, setNetworkState] = useState<NetworkId>(buildConfig.network);
-  const [activeConfig, setConfigState] = useState<AppConfig>(buildConfig);
+  // Resolve the default network the same way the client effect below does
+  // (env first, then deployments/<network>.json). Starting from the raw
+  // build-time config instead made the server render a "no contract" notice
+  // that disappeared on hydration, shifting the whole page (CLS).
+  const [activeConfig, setConfigState] = useState<AppConfig>(() =>
+    getConfig(buildConfig.network),
+  );
 
   const apply = useCallback((next: NetworkId) => {
     setActiveNetwork(next);
