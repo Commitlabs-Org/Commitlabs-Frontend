@@ -74,6 +74,17 @@ export interface EarlyExitResult {
   finalStatus: string;
 }
 
+export interface SettleCommitmentParams {
+  commitmentId: string;
+  caller: string;
+}
+
+export interface SettleCommitmentResult {
+  transactionHash: string;
+  settlementAmount: bigint;
+  finalStatus: string;
+}
+
 export interface RefundPartialParams {
   commitmentId: string;
   caller: string;
@@ -311,11 +322,11 @@ function toBigIntAmount(value: unknown): bigint | null {
   return null;
 }
 
-function normalizeFinalStatus(value: unknown): string {
+function normalizeFinalStatus(value: unknown, fallback = 'exited'): string {
   if (Array.isArray(value)) {
-    return String(value[0] ?? 'exited');
+    return String(value[0] ?? fallback);
   }
-  if (value === undefined || value === null) return 'exited';
+  if (value === undefined || value === null) return fallback;
   return String(value);
 }
 
@@ -348,6 +359,80 @@ export function decodeEarlyExitResult(
     exitAmount,
     penaltyAmount,
     finalStatus: normalizeFinalStatus(pick(value, 'final_status', 'finalStatus')),
+  };
+}
+
+/**
+ * Decodes a `SettlementResult` returned by `settle_commitment`:
+ * `{ settlement_amount, final_status }`.
+ */
+export function decodeSettlementResult(
+  value: unknown,
+): Omit<SettleCommitmentResult, 'transactionHash'> | null {
+  if (Array.isArray(value)) {
+    if (value.length < 1) return null;
+    const settlementAmount = toBigIntAmount(value[0]);
+    if (settlementAmount === null) return null;
+    return {
+      settlementAmount,
+      finalStatus: normalizeFinalStatus(value[1], 'settled'),
+    };
+  }
+
+  if (!isPlainObject(value)) return null;
+
+  const settlementAmount = toBigIntAmount(
+    pick(value, 'settlement_amount', 'settlementAmount'),
+  );
+  if (settlementAmount === null) return null;
+
+  return {
+    settlementAmount,
+    finalStatus: normalizeFinalStatus(
+      pick(value, 'final_status', 'finalStatus'),
+      'settled',
+    ),
+  };
+}
+
+/**
+ * Settle a matured on-chain commitment via
+ * `settle_commitment(commitment_id, caller)`. The connected wallet must be the
+ * commitment owner; `invokeContract` enforces that `source` and `signer` both
+ * match the connected wallet before any transaction is signed.
+ */
+export async function settleCommitment({
+  commitmentId,
+  caller,
+}: SettleCommitmentParams): Promise<SettleCommitmentResult> {
+  const id = toCommitmentId(commitmentId);
+  if (id === null) {
+    throw new TxError('failed', 'This commitment is not on-chain and cannot be settled.', {
+      hint: 'Only on-chain commitments with a numeric id can be settled via the contract.',
+    });
+  }
+
+  const res = await invokeContract({
+    method: 'settle_commitment',
+    args: [nativeToScVal(BigInt(id), { type: 'u64' }), nativeToScVal(Address.fromString(caller))],
+    source: caller,
+    signer: caller,
+  });
+
+  const rawResult =
+    res.decodedReturnValue ?? (res.returnValue !== undefined ? scValToNative(res.returnValue) : undefined);
+  const decoded = decodeSettlementResult(rawResult);
+  if (!decoded) {
+    throw new TxError(
+      'failed',
+      'Settlement transaction succeeded, but the contract result could not be decoded.',
+      { transactionHash: res.transactionHash },
+    );
+  }
+
+  return {
+    transactionHash: res.transactionHash,
+    ...decoded,
   };
 }
 

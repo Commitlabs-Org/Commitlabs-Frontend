@@ -36,6 +36,8 @@ export interface InvokeContractParams {
 export interface InvokeResult {
   transactionHash: string;
   returnValue?: xdr.ScVal;
+  /** Native-decoded form of `returnValue`, when the RPC supplied one. */
+  decodedReturnValue?: unknown;
 }
 
 export interface PreparedInvocation {
@@ -228,7 +230,13 @@ export async function submitPrepared(
     });
   }
 
-  return { transactionHash: sent.hash, returnValue: result.returnValue };
+  return {
+    transactionHash: sent.hash,
+    returnValue: result.returnValue,
+    ...(result.returnValue !== undefined
+      ? { decodedReturnValue: decodeScVal(result.returnValue) }
+      : {}),
+  };
 }
 
 export async function invokeContract(params: InvokeContractParams): Promise<InvokeResult> {

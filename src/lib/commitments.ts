@@ -75,6 +75,10 @@ export interface Commitment {
   exitPenaltyAmount?: string;
   /** Transaction hash of the confirmed early exit transaction. */
   exitTxHash?: string;
+  /** Exact payout returned by the contract on settlement (base units, digit string). */
+  settlementAmount?: string;
+  /** Transaction hash of the confirmed settlement transaction. */
+  settlementTxHash?: string;
 }
 
 /** Result of reading persisted commitments; never throws. */
@@ -251,6 +255,11 @@ export function validateCommitment(value: unknown): Commitment | null {
   const exitPenaltyAmount =
     o.exitPenaltyAmount !== undefined ? normalizeStoredAmount(o.exitPenaltyAmount) : undefined;
   const exitTxHash = isBoundedString(o.exitTxHash, MAX_TX_HASH) ? o.exitTxHash : undefined;
+  const settlementAmount =
+    o.settlementAmount !== undefined ? normalizeStoredAmount(o.settlementAmount) : undefined;
+  const settlementTxHash = isBoundedString(o.settlementTxHash, MAX_TX_HASH)
+    ? o.settlementTxHash
+    : undefined;
 
   return {
     id: o.id,
@@ -270,6 +279,8 @@ export function validateCommitment(value: unknown): Commitment | null {
     ...(exitAmount ? { exitAmount } : {}),
     ...(exitPenaltyAmount ? { exitPenaltyAmount } : {}),
     ...(exitTxHash ? { exitTxHash } : {}),
+    ...(settlementAmount ? { settlementAmount } : {}),
+    ...(settlementTxHash ? { settlementTxHash } : {}),
   };
 }
 
