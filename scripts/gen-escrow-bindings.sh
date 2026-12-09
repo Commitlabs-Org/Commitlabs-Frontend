@@ -28,9 +28,19 @@ fi
 echo "Found WASM at: ${WASM_FILE}"
 echo "Generating TypeScript bindings into: ${OUTPUT_DIR}"
 
+# The generator rewrites package.json with its own @stellar/stellar-sdk range
+# (^16, which needs Node >= 22). This repo pins Node 20 and stellar-sdk ^15
+# (see .nvmrc and the root package.json), so keep the hand-maintained
+# package.json and only take the regenerated sources.
+PKG_JSON_BACKUP="$(mktemp)"
+trap 'rm -f "${PKG_JSON_BACKUP}"' EXIT
+cp "${OUTPUT_DIR}/package.json" "${PKG_JSON_BACKUP}"
+
 ${STELLAR_CMD} contract bindings typescript \
   --wasm "${WASM_FILE}" \
   --output-dir "${OUTPUT_DIR}" \
   --overwrite
+
+cp "${PKG_JSON_BACKUP}" "${OUTPUT_DIR}/package.json"
 
 echo "Bindings generation complete."
