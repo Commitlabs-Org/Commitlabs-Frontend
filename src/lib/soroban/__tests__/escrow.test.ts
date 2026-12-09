@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { Keypair, nativeToScVal } from '@stellar/stellar-sdk';
+import { nativeToScVal, scValToNative } from '@stellar/stellar-sdk';
 import {
   openDispute,
   getDispute,
@@ -9,6 +9,10 @@ import {
   proposeTransfer,
   acceptTransfer,
   cancelTransfer,
+  earlyExitCommitment,
+  decodeEarlyExitResult,
+  settleCommitment,
+  decodeSettlementResult,
 } from '../escrow';
 import { invokeContract, simulateRead } from '../tx';
 
@@ -17,7 +21,7 @@ vi.mock('../tx', () => ({
   simulateRead: vi.fn(),
 }));
 
-const caller = Keypair.random().publicKey();
+const caller = 'GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57';
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -175,8 +179,66 @@ describe('earlyExitCommitment', () => {
   });
 });
 
+describe('settleCommitment', () => {
+  it('rejects non-on-chain commitment ids', async () => {
+    await expect(settleCommitment({ commitmentId: 'CMT-1', caller })).rejects.toThrow(
+      'not on-chain',
+    );
+    expect(invokeContract).not.toHaveBeenCalled();
+  });
+
+  it('sends settle_commitment with a u64 id and caller address and decodes the settlement amount', async () => {
+    vi.mocked(invokeContract).mockResolvedValue({
+      transactionHash: 'tx-settle-123',
+      returnValue: nativeToScVal({
+        settlement_amount: 10_500_000_000n,
+        final_status: 'SETTLED',
+      }),
+    });
+
+    const res = await settleCommitment({ commitmentId: '42', caller });
+
+    const call = vi.mocked(invokeContract).mock.calls[0]![0];
+    expect(call.method).toBe('settle_commitment');
+    expect(scValToNative(call.args[0]!)).toBe(42n);
+    expect(scValToNative(call.args[1]!)).toBe(caller);
+    expect(call.source).toBe(caller);
+    expect(call.signer).toBe(caller);
+    expect(res).toEqual({
+      transactionHash: 'tx-settle-123',
+      settlementAmount: 10_500_000_000n,
+      finalStatus: 'SETTLED',
+    });
+  });
+
+  it('uses the decoded return value supplied by invokeContract', async () => {
+    vi.mocked(invokeContract).mockResolvedValue({
+      transactionHash: 'tx-settle-456',
+      decodedReturnValue: { settlement_amount: 7_000n, final_status: 'SETTLED' },
+    });
+
+    const res = await settleCommitment({ commitmentId: '7', caller });
+    expect(res.settlementAmount).toBe(7_000n);
+    expect(res.finalStatus).toBe('SETTLED');
+  });
+
+  it('throws when the transaction succeeds without a decodable result', async () => {
+    vi.mocked(invokeContract).mockResolvedValue({ transactionHash: 'tx-no-val' });
+    await expect(settleCommitment({ commitmentId: '42', caller })).rejects.toThrow(
+      /could not be decoded/,
+    );
+  });
+
+  it('decodes positional SettlementResult tuples', () => {
+    expect(decodeSettlementResult([9_000n, ['SETTLED']])).toEqual({
+      settlementAmount: 9_000n,
+      finalStatus: 'SETTLED',
+    });
+  });
+});
+
 describe('decodePendingTransfer', () => {
-  const recipient = Keypair.random().publicKey();
+  const recipient = 'GAJZR5RMNUNEK7CRXJVEWXZ5XUXWT7FJGILCDDOITF7EC26RPWJ4UVOE';
   const timestamp = 1735689600n;
 
   it('decodes Option::None (empty vec, null, undefined, none object) as null', () => {
@@ -234,7 +296,7 @@ describe('decodePendingTransfer', () => {
 });
 
 describe('getPendingOwner', () => {
-  const recipient = Keypair.random().publicKey();
+  const recipient = 'GAJZR5RMNUNEK7CRXJVEWXZ5XUXWT7FJGILCDDOITF7EC26RPWJ4UVOE';
 
   it('returns null when simulation errors', async () => {
     vi.mocked(simulateRead).mockResolvedValue({ error: 'Contract read failed' });
@@ -279,7 +341,7 @@ describe('getPendingOwner', () => {
 });
 
 describe('proposeTransfer', () => {
-  const newOwner = Keypair.random().publicKey();
+  const newOwner = 'GD6ROJBYLKQMOW3E7N4M2YBPUHMZD7PL65VRHRMO24BOVSBV5H3BQRSL';
 
   it('rejects an invalid G-address before invoking transaction', async () => {
     await expect(
