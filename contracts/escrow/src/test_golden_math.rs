@@ -1,3 +1,6 @@
+extern crate std;
+use std::{format, vec::Vec};
+
 use super::{EscrowContract, RiskProfile, MAX_PENALTY_BPS};
 
 const MATH_VECTORS: &str = include_str!("../../golden/math_vectors.json");
@@ -46,7 +49,7 @@ fn golden_yield_vectors_match_contract() {
             "aggressive" => RiskProfile::Aggressive,
             other => panic!("unknown risk profile: {other}"),
         };
-        let expected = field(vector, "expected_yield")
+        let expected: i128 = field(vector, "expected_yield")
             .parse()
             .expect("valid expected yield");
 
