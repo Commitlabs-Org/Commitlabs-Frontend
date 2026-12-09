@@ -195,6 +195,11 @@ function normalizeMetadata(raw: unknown): Record<string, string> {
   return {};
 }
 
+/** Coerces a raw (untyped) contract value to bigint, defaulting to 0n when absent. */
+function toBigIntValue(value: unknown): bigint {
+  return BigInt((value ?? 0) as string | number | bigint | boolean);
+}
+
 export function normalizeCommitment(raw: unknown): OnChainCommitment {
   if (raw === null || raw === undefined) {
     throw new TypeError('Expected a commitment record');
@@ -205,19 +210,19 @@ export function normalizeCommitment(raw: unknown): OnChainCommitment {
     owner: String(commitment.owner ?? ''),
     asset: String(commitment.asset ?? ''),
     amount:
-      typeof commitment.amount === 'bigint' ? commitment.amount : BigInt(commitment.amount ?? 0),
+      typeof commitment.amount === 'bigint' ? commitment.amount : toBigIntValue(commitment.amount),
     accruedYield:
       typeof commitment.accrued_yield === 'bigint'
         ? commitment.accrued_yield
         : typeof commitment.accruedYield === 'bigint'
           ? commitment.accruedYield
-          : BigInt(commitment.accrued_yield ?? commitment.accruedYield ?? 0),
+          : toBigIntValue(commitment.accrued_yield ?? commitment.accruedYield),
     risk: normalizeEnumString(commitment.risk, 'Balanced'),
     status: normalizeEnumString(commitment.status, 'Created'),
     maturity:
       typeof commitment.maturity === 'bigint'
         ? commitment.maturity
-        : BigInt(commitment.maturity ?? 0),
+        : toBigIntValue(commitment.maturity),
     penaltyBps: Number(commitment.penalty_bps ?? commitment.penaltyBps ?? 0),
     complianceScore: Number(commitment.compliance_score ?? commitment.complianceScore ?? 100),
     createdAt:
@@ -225,7 +230,7 @@ export function normalizeCommitment(raw: unknown): OnChainCommitment {
         ? commitment.created_at
         : typeof commitment.createdAt === 'bigint'
           ? commitment.createdAt
-          : BigInt(commitment.created_at ?? commitment.createdAt ?? 0),
+          : toBigIntValue(commitment.created_at ?? commitment.createdAt),
     metadata: normalizeMetadata(commitment.metadata),
   };
 }
@@ -241,7 +246,7 @@ export function normalizeAttestation(raw: unknown): OnChainAttestation {
     timestamp:
       typeof attestation.timestamp === 'bigint'
         ? attestation.timestamp
-        : BigInt(attestation.timestamp ?? 0),
+        : toBigIntValue(attestation.timestamp),
   };
 }
 
@@ -272,7 +277,7 @@ export function normalizeDispute(raw: unknown): OnChainDispute | null {
         ? dispute.disputed_at
         : typeof dispute.disputedAt === 'bigint'
           ? dispute.disputedAt
-          : BigInt(dispute.disputed_at ?? dispute.disputedAt ?? 0),
+          : toBigIntValue(dispute.disputed_at ?? dispute.disputedAt),
     disputedBy: String(dispute.disputed_by ?? dispute.disputedBy ?? ''),
   };
 }

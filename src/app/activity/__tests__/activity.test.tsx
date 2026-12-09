@@ -1,7 +1,8 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
-import ActivityPage, { POLL_INTERVAL_MS } from '../page';
+import ActivityPage from '../page';
+import { POLL_INTERVAL_MS } from '../constants';
 import * as eventsLib from '@/lib/soroban/events';
 import * as walletHook from '@/components/WalletProvider';
 

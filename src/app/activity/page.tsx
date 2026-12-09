@@ -11,6 +11,7 @@ import {
   isLedgerOutOfRangeError,
   MAX_EVENTS_IN_MEMORY,
 } from '@/lib/soroban/events';
+import { POLL_INTERVAL_MS } from './constants';
 
 const EVENT_KINDS = [
   { value: 'all', label: 'All events' },
@@ -22,7 +23,6 @@ const EVENT_KINDS = [
   { value: 'resolve', label: 'Resolved' },
 ];
 
-export const POLL_INTERVAL_MS = 10000;
 const PAGE_LIMIT = 30;
 
 export default function ActivityPage() {

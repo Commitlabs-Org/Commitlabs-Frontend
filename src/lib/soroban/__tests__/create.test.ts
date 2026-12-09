@@ -5,7 +5,7 @@ import { RISK_PROFILES } from '@/lib/soroban/escrow-client';
 
 const mockCreateCommitment = vi.fn();
 const mockFundEscrow = vi.fn();
-const mockGetEscrowClient = vi.fn(() => ({
+const mockGetEscrowClient = vi.fn((..._args: unknown[]) => ({
   create_commitment: mockCreateCommitment,
   fund_escrow: mockFundEscrow,
 }));

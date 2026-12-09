@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { DocsTypesTable } from './DocsTypesTable';
+import { DocsErrorsTable, DocsPauseTable } from './DocsErrorsTable';
 import { REPO_URL, explorerContractUrl } from '@/lib/config';
 import { useNetwork } from '@/components/NetworkProvider';
 
@@ -11,6 +12,8 @@ const TOC = [
   ['lifecycle', 'Commitment lifecycle'],
   ['types', 'Commitment types'],
   ['contracts', 'Contracts'],
+  ['errors', 'Error codes'],
+  ['pause', 'Pause behaviour'],
   ['setup', 'Run locally'],
   ['env', 'Environment variables'],
   ['faq', 'FAQ'],
@@ -116,6 +119,13 @@ export function DocsContent() {
           runtime. Each network reads its contract from <code>deployments/&lt;network&gt;.json</code>;
           a network without an entry is read-only, and mainnet always shows a real-funds warning.
         </p>
+
+        <h2 id="errors">Error codes</h2>
+        <DocsErrorsTable />
+
+        <h2 id="pause">Pause behaviour</h2>
+        <p>These actions remain available or become blocked when the escrow contract is paused.</p>
+        <DocsPauseTable />
 
         <h2 id="setup">Run locally</h2>
         <pre>

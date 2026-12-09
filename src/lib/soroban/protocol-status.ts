@@ -156,7 +156,7 @@ export async function getProtocolStatus(
 export async function getYieldPoolStatus(
   options: GetProtocolStatusOptions = {},
 ): Promise<YieldPoolStatus> {
-  const contractId = options.contractId || config.escrowContractId;
+  const contractId = options.contractId || getActiveConfig().escrowContractId;
   if (!contractId) {
     throw new Error('Escrow contract ID is not configured');
   }

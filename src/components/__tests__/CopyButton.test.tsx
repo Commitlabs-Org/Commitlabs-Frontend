@@ -48,7 +48,7 @@ describe('CopyButton', () => {
     expect(execCommand).toHaveBeenCalledWith('copy');
     expect((await screen.findByRole('status')).textContent).toBe('Copied');
     expect(document.querySelector('textarea')).toBeNull();
-    delete (document as Document & { execCommand?: typeof document.execCommand }).execCommand;
+    delete (document as unknown as { execCommand?: unknown }).execCommand;
   });
 
   it('resets the confirmation after two seconds', async () => {

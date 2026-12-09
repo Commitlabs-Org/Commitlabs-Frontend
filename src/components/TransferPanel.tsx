@@ -2,7 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { StrKey } from '@stellar/stellar-sdk';
-import { formatAbsoluteTime, shortenAddress, type OnChainCommitment } from '@/lib/soroban/read';
+import { formatAbsoluteTime, type OnChainCommitment } from '@/lib/soroban/read';
+import { shortAddress } from '@/lib/format';
 import { explorerAccount } from '@/lib/config';
 import { useWallet } from '@/components/WalletProvider';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -299,7 +300,7 @@ export function TransferPanel({ commitment, onTransferred }: TransferPanelProps)
           <ul className="kv mt">
             <li>
               <span>Current Owner</span>
-              <code>{shortenAddress(commitment.owner)}</code>
+              <code>{shortAddress(commitment.owner)}</code>
             </li>
             <li>
               <span>Expiry</span>
@@ -345,12 +346,12 @@ export function TransferPanel({ commitment, onTransferred }: TransferPanelProps)
           {pendingTransfer ? (
             <>
               <p className="small muted" style={{ marginTop: '8px' }}>
-                A transfer offer is currently pending to <code>{shortenAddress(pendingTransfer.to)}</code>.
+                A transfer offer is currently pending to <code>{shortAddress(pendingTransfer.to)}</code>.
               </p>
               <ul className="kv mt">
                 <li>
                   <span>Proposed Recipient</span>
-                  <code>{shortenAddress(pendingTransfer.to)}</code>
+                  <code>{shortAddress(pendingTransfer.to)}</code>
                 </li>
                 <li>
                   <span>Expiry</span>

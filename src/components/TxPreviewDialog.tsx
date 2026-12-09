@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useId, useRef, type KeyboardEvent } from 'react';
 import { STELLAR_DECIMALS, formatAmount } from '@/lib/amount';
-import { shortAddress } from '@/lib/wallet';
+import { shortAddress } from '@/lib/format';
 
 const STELLAR_ADDRESS_PATTERN = /^[GC][A-Z2-7]{55}$/;
 

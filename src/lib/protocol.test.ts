@@ -44,7 +44,7 @@ describe('protocol.ts - getProtocolParams', () => {
       }
       if (fnName === 'get_grace_period') {
         return {
-          result: { retval: xdr.ScVal.scvU64(xdr.Uint64(3600n)) },
+          result: { retval: xdr.ScVal.scvU64(new xdr.Uint64(3600n)) },
         };
       }
       return {
