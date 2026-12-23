@@ -8,15 +8,13 @@ import { useNetwork } from './NetworkProvider';
 import { NETWORKS, NETWORK_IDS, type NetworkId } from '@/lib/network';
 import { ThemeToggle } from './ThemeToggle';
 import { NotificationBell } from './NotificationBell';
-
-const LINKS = [
-  { href: '/create', label: 'Create' },
-  { href: '/dashboard', label: 'Dashboard' },
-  { href: '/activity', label: 'Activity' },
-  { href: '/docs', label: 'Docs' },
-];
+import { useT } from '@/lib/i18n/useT';
+import { useLocale } from '@/lib/i18n/LocaleProvider';
+import { SUPPORTED_LOCALES } from '@/lib/i18n/locale';
 
 export function Header() {
+  const t = useT();
+  const { locale, setLocale } = useLocale();
   const path = usePathname();
   const { status, address, networkPassphrase, connect, disconnect } = useWallet();
   const { network, setNetwork } = useNetwork();
@@ -24,10 +22,18 @@ export function Header() {
     ? (Object.values(NETWORKS).find((n) => n.passphrase === networkPassphrase)?.label ??
       networkPassphrase)
     : null;
+
+  const LINKS = [
+    { href: '/create', label: t('header.nav.create') },
+    { href: '/dashboard', label: t('header.nav.dashboard') },
+    { href: '/activity', label: t('header.nav.activity') },
+    { href: '/docs', label: t('header.nav.docs') },
+  ];
+
   return (
     <header className="header">
       <div className="container header-inner">
-        <Link href="/" className="brand" aria-label="CommitLabs home">
+        <Link href="/" className="brand" aria-label={t('header.home')}>
           <span className="brand-mark" aria-hidden="true" />
           CommitLabs
         </Link>
@@ -44,7 +50,7 @@ export function Header() {
           ))}
         </nav>
         <label className="sr-only" htmlFor="network-select">
-          Stellar network
+          {t('header.network.label')}
         </label>
         <select
           id="network-select"
@@ -58,20 +64,32 @@ export function Header() {
             </option>
           ))}
         </select>
+        <label className="sr-only" htmlFor="locale-select">
+          Language
+        </label>
+        <select
+          id="locale-select"
+          className="network-select"
+          value={locale}
+          onChange={(e) => setLocale(e.target.value as typeof SUPPORTED_LOCALES[number])}
+          aria-label="Language"
+        >
+          {SUPPORTED_LOCALES.map((l) => (
+            <option key={l} value={l}>
+              {l.toUpperCase()}
+            </option>
+          ))}
+        </select>
         <NotificationBell />
         <ThemeToggle />
         {status === 'connected' && address ? (
-          <button
-            className="btn btn-ghost"
-            onClick={disconnect}
-            title={walletNetwork ? `Disconnect wallet (Freighter on ${walletNetwork})` : 'Disconnect wallet'}
-          >
+          <button className="btn btn-ghost" onClick={disconnect} title={t('header.wallet.disconnect.title')}>
             <span className="dot" /> {shortAddress(address)}
             {walletNetwork ? <span className="wallet-network"> · {walletNetwork}</span> : null}
           </button>
         ) : (
           <button className="btn btn-primary" onClick={connect} disabled={status === 'connecting'}>
-            {status === 'connecting' ? 'Connecting...' : 'Connect wallet'}
+            {status === 'connecting' ? t('header.wallet.connecting') : t('header.wallet.connect')}
           </button>
         )}
       </div>

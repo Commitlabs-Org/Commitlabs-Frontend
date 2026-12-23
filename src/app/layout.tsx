@@ -11,6 +11,7 @@ import { Footer } from '@/components/Footer';
 import { WalletNotice } from '@/components/WalletNotice';
 import { PausedBanner } from '@/components/PausedBanner';
 import { ThemeBootstrap } from '@/components/ThemeBootstrap';
+import { LocaleProvider } from '@/lib/i18n';
 
 export const metadata: Metadata = {
   title: 'CommitLabs - Liquidity as a Commitment',
@@ -38,6 +39,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           Skip to main content
         </a>
         <NetworkProvider>
+          <LocaleProvider>
           <WalletProvider>
             <ProtocolStatusProvider>
               <NotificationProvider>
@@ -52,6 +54,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               </NotificationProvider>
             </ProtocolStatusProvider>
           </WalletProvider>
+          </LocaleProvider>
         </NetworkProvider>
       </body>
     </html>

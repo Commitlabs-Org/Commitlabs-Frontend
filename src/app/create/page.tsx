@@ -31,12 +31,22 @@ import {
   MIN_DURATION_DAYS,
   projectYieldStroops,
 } from '@/lib/yield';
+import { useT } from '@/lib/i18n/useT';
+import { formatLocaleAmount } from '@/lib/i18n/formatLocaleAmount';
+import { useLocale } from '@/lib/i18n/LocaleProvider';
+
 import { Skeleton } from '@/components/Skeleton';
 import { TxErrorNotice } from '@/components/TxErrorNotice';
 import { FEE_BUFFER_STROOPS, fetchSpendableXlm } from '@/lib/wallet';
 
 const ASSETS = ['USDC', 'XLM', 'EURC'];
-const STEP_LABELS = ['Type', 'Configure', 'Review', 'Done'];
+
+const STEP_KEY_LABELS = [
+  'create.step.type',
+  'create.step.configure',
+  'create.step.review',
+  'create.step.done',
+] as const;
 
 function daysMessage(reason: DaysError, minDays: number): string {
   switch (reason) {
@@ -52,6 +62,8 @@ function daysMessage(reason: DaysError, minDays: number): string {
 }
 
 export default function CreatePage() {
+  const t = useT();
+  const { locale } = useLocale();
   const { address } = useWallet();
   const { config, isContractConfigured } = useNetwork();
   const protocolStatus = useProtocolStatus();
@@ -90,7 +102,7 @@ export default function CreatePage() {
     if (prevStep.current === step) return;
     prevStep.current = step;
     headingRef.current?.focus();
-    setAnnouncement(`Step ${step + 1} of ${STEP_LABELS.length}: ${STEP_LABELS[step]}`);
+    setAnnouncement(t('create.announce.step', { step: step + 1, total: STEP_KEY_LABELS.length, label: t(STEP_KEY_LABELS[step]) }));
   }, [step]);
 
   useEffect(() => {
@@ -191,7 +203,7 @@ export default function CreatePage() {
     setTxError(null);
     setUnfundedCommitment(null);
     setPending('creating');
-    setAnnouncement('Creating commitment on-chain…');
+    setAnnouncement(t('create.announce.creating'));
 
     try {
       const { createAndFundCommitment } = await import('@/lib/soroban/create');
@@ -206,8 +218,8 @@ export default function CreatePage() {
           setPending(stage);
           setAnnouncement(
             stage === 'creating'
-              ? 'Creating commitment on-chain…'
-              : 'Commitment created. Funding escrow…'
+              ? t('create.announce.creating')
+              : t('create.announce.funding')
           );
         },
       });
@@ -226,11 +238,11 @@ export default function CreatePage() {
       setUnfundedCommitment(recoverable);
       setTxError(result.error);
       setPending(null);
-      setAnnouncement('Commitment created on-chain, but funding failed. You can retry funding.');
+      setAnnouncement(t('create.announce.fundFailed'));
     } catch (err) {
       setTxError(err);
       setPending(null);
-      setAnnouncement('Transaction failed. Review the error notice and try again.');
+      setAnnouncement(t('create.announce.txFailed'));
     }
   }
 
@@ -239,7 +251,7 @@ export default function CreatePage() {
 
     setTxError(null);
     setPending('retrying');
-    setAnnouncement('Retrying escrow funding…');
+    setAnnouncement(t('create.announce.retrying'));
 
     try {
       const { fundCommitment } = await import('@/lib/soroban/create');
@@ -260,7 +272,7 @@ export default function CreatePage() {
     } catch (err) {
       setTxError(err);
       setPending(null);
-      setAnnouncement('Retry funding failed. Review the error notice and try again.');
+      setAnnouncement(t('create.announce.retryFailed'));
     }
   }
 
@@ -293,16 +305,16 @@ export default function CreatePage() {
 
   return (
     <section className="container page narrow">
-      <h1>Create a commitment</h1>
+      <h1>{t('create.title')}</h1>
       <ol className="steps" aria-label="Progress">
-        {STEP_LABELS.map((l, i) => (
+        {STEP_KEY_LABELS.map((key, i) => (
           <li
-            key={l}
+            key={key}
             className={i === step ? 'on' : i < step ? 'done' : ''}
             aria-current={i === step ? 'step' : undefined}
           >
-            <span aria-hidden="true">{i + 1}</span> {l}
-            {i < step && <em className="sr-only"> (completed)</em>}
+            <span aria-hidden="true">{i + 1}</span> {t(key)}
+            {i < step && <em className="sr-only"> {t('create.step.completed')}</em>}
           </li>
         ))}
       </ol>
@@ -313,7 +325,7 @@ export default function CreatePage() {
       {step === 0 && (
         <div className="stack">
           <h2 ref={headingRef} tabIndex={-1} id="type-heading">
-            Choose a commitment type
+            {t('create.type.heading')}
           </h2>
           <div className="grid3" role="radiogroup" aria-labelledby="type-heading">
             {TYPES.map((t, i) => (
@@ -338,7 +350,7 @@ export default function CreatePage() {
           </div>
           <div className="row end">
             <button className="btn btn-primary" onClick={() => setStep(1)}>
-              Continue
+              {t('create.btn.continue')}
             </button>
           </div>
         </div>
@@ -347,15 +359,15 @@ export default function CreatePage() {
       {step === 1 && (
         <div className="card stack">
           <h2 ref={headingRef} tabIndex={-1}>
-            Configure
+            {t('create.configure.heading')}
           </h2>
           {isFallback && (
             <p className="muted small" role="note">
-              Could not verify on-chain parameters. Displaying default protocol parameters.
+              {t('create.fallbackParams')}
             </p>
           )}
           <label>
-            Asset
+            {t('create.field.asset')}
             <select value={asset} onChange={(e) => setAsset(e.target.value)}>
               {ASSETS.map((a) => (
                 <option key={a}>{a}</option>
@@ -364,7 +376,7 @@ export default function CreatePage() {
           </label>
           <div className="field">
             <label>
-              Amount
+              {t('create.field.amount')}
               <input
                 ref={amountRef}
                 inputMode="decimal"
@@ -377,7 +389,7 @@ export default function CreatePage() {
               />
             </label>
             <small id="amount" className="muted">
-              Digits and an optional decimal point, up to 7 decimals (max {formatAmount(MAX_AMOUNT)} {asset}).
+              {t('create.field.amount.hint', { max: formatLocaleAmount(MAX_AMOUNT, undefined, {}, locale), asset })}
             </small>
             {xlmOnChain && spendableState.status === 'loading' && (
               <small id="amount-spendable" className="muted">
@@ -408,7 +420,7 @@ export default function CreatePage() {
           </div>
           <div className="field">
             <label>
-              Lock duration (days)
+              {t('create.field.days')}
               <input
                 ref={daysRef}
                 inputMode="numeric"
@@ -421,7 +433,7 @@ export default function CreatePage() {
               />
             </label>
             <small id="days" className="muted">
-              Whole days, from {MIN_DURATION_DAYS} to {MAX_DURATION_DAYS} (recommended for {spec.name}: {spec.minDays}+ days).
+              {t('create.field.days.hint', { min: MIN_DURATION_DAYS, max: MAX_DURATION_DAYS, type: spec.name, recommended: spec.minDays })}
             </small>
             {showDaysErr && (
               <small id="days-err" className="err">
@@ -431,11 +443,11 @@ export default function CreatePage() {
           </div>
           <ul className="kv">
             <li>
-              <span>Max loss tolerance</span>
+              <span>{t('create.review.maxLoss')}</span>
               <b>{spec.maxLoss}%</b>
             </li>
             <li>
-              <span>Early exit penalty</span>
+              <span>{t('create.review.exitPenalty')}</span>
               {paramsLoading ? (
                 <Skeleton width="60px" height="20px" />
               ) : (
@@ -443,18 +455,18 @@ export default function CreatePage() {
               )}
             </li>
             <li>
-              <span>Projected yield</span>
+              <span>{t('create.review.projectedYield')}</span>
               <b>
-                {formatAmount(projected)} {asset}
+                {formatLocaleAmount(projected, undefined, {}, locale)} {asset}
               </b>
             </li>
           </ul>
           <div className="row between">
             <button className="btn btn-ghost" onClick={() => setStep(0)}>
-              Back
+              {t('create.btn.back')}
             </button>
             <button className="btn btn-primary" onClick={goReview}>
-              Review
+              {t('create.btn.review')}
             </button>
           </div>
         </div>
@@ -463,22 +475,22 @@ export default function CreatePage() {
       {step === 2 && (
         <div className="card stack">
           <h2 ref={headingRef} tabIndex={-1}>
-            Review
+            {t('create.review.heading')}
           </h2>
           {isFallback && (
             <p className="muted small" role="note">
-              Could not verify on-chain parameters. Displaying default protocol parameters.
+              {t('create.fallbackParams')}
             </p>
           )}
           <ul className="kv">
             <li>
-              <span>Type</span>
+              <span>{t('create.review.type')}</span>
               <b>{spec.name}</b>
             </li>
             <li>
-              <span>Principal</span>
+              <span>{t('create.review.principal')}</span>
               <b>
-                {formatAmount(amt)} {asset}
+                {formatLocaleAmount(amt, undefined, {}, locale)} {asset}
               </b>
             </li>
             {xlmOnChain && spendable !== null && (
@@ -494,49 +506,48 @@ export default function CreatePage() {
               </>
             )}
             <li>
-              <span>Duration</span>
+              <span>{t('create.review.duration')}</span>
               <b>{dur} days</b>
             </li>
             <li>
-              <span>Target APY</span>
+              <span>{t('create.review.apy')}</span>
               <b>{currentApy}%</b>
             </li>
             <li>
-              <span>Projected yield</span>
+              <span>{t('create.review.projectedYield')}</span>
               <b>
-                {formatAmount(projected)} {asset}
+                {formatLocaleAmount(projected, undefined, {}, locale)} {asset}
               </b>
             </li>
             <li>
-              <span>Early exit penalty</span>
+              <span>{t('create.review.exitPenalty')}</span>
               {paramsLoading ? (
                 <Skeleton width="120px" height="20px" />
               ) : (
                 <b>
-                  {currentPenaltyPct}% ({formatAmount(penalty)} {asset})
+                  {currentPenaltyPct}% ({formatLocaleAmount(penalty, undefined, {}, locale)} {asset})
                 </b>
               )}
             </li>
           </ul>
           <label className="check">
             <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
-            I understand leaving early applies the penalty and these terms cannot be changed.
+            {t('create.review.agree')}
           </label>
           <p className="muted small">
             {useOnChain
-              ? `On-chain mode: submitting will create and fund your commitment on ${config.networkDetails.label} using your connected wallet.`
-              : `Demo mode: the commitment is recorded in this browser. Connect a wallet${
-                  isContractConfigured
-                    ? ''
-                    : ` and configure an escrow contract on ${config.networkDetails.label}`
-                } to submit on-chain.`}
+              ? t('create.review.onChainMode', { network: config.networkDetails.label })
+              : t('create.review.demoMode', {
+                  extra: isContractConfigured
+                    ? t('create.review.demoMode.extraWithContract')
+                    : t('create.review.demoMode.extraWithoutContract', { network: config.networkDetails.label }),
+                })}
           </p>
           {txError ? <TxErrorNotice error={txError} /> : null}
           {unfundedCommitment && (
             <div className="notice" role="status">
               <p>
-                Commitment #{unfundedCommitment.id} was created on-chain (status: created, awaiting
-                funding), but funding did not complete. Retry funding to lock your tokens in escrow.
+                {t('create.unfunded.message', { id: unfundedCommitment.id })}
               </p>
               <button
                 type="button"
@@ -544,7 +555,7 @@ export default function CreatePage() {
                 disabled={Boolean(pending)}
                 onClick={retryFund}
               >
-                {pending === 'retrying' ? 'Retrying funding…' : 'Retry funding'}
+                {pending === 'retrying' ? t('create.btn.retrying') : t('create.btn.retryFund')}
               </button>
             </div>
           )}
@@ -554,7 +565,7 @@ export default function CreatePage() {
               disabled={Boolean(pending)}
               onClick={() => setStep(1)}
             >
-              Back
+              {t('create.btn.back')}
             </button>
             <div className="row end wrap" style={{ gap: '12px', alignItems: 'center' }}>
               {useOnChain && isPaused && (
@@ -570,10 +581,10 @@ export default function CreatePage() {
                   title={useOnChain && isPaused ? pauseReason : undefined}
                 >
                   {pending === 'creating'
-                    ? 'Creating…'
+                    ? t('create.btn.creating')
                     : pending === 'funding'
-                      ? 'Funding…'
-                      : 'Create commitment'}
+                      ? t('create.btn.funding')
+                      : t('create.btn.create')}
                 </button>
               )}
             </div>
@@ -587,15 +598,19 @@ export default function CreatePage() {
             &#10003;
           </div>
           <h2 ref={headingRef} tabIndex={-1}>
-            Commitment created
+            {t('create.done.heading')}
           </h2>
           <p className="muted">
-            {created.id} &middot; {formatAmount(BigInt(created.amount))} {created.asset} for {created.durationDays}{' '}
-            days
+            {t('create.done.detail', {
+              id: created.id,
+              amount: formatLocaleAmount(BigInt(created.amount), undefined, {}, locale),
+              asset: created.asset,
+              days: created.durationDays,
+            })}
           </p>
           {created.txHash && (
             <a href={explorerTx(created.txHash)} target="_blank" rel="noreferrer">
-              View transaction on Stellar Expert
+              {t('create.done.viewTx')}
             </a>
           )}
           {isContractConfigured && (
@@ -604,12 +619,12 @@ export default function CreatePage() {
               target="_blank"
               rel="noreferrer"
             >
-              View escrow contract on Stellar Expert
+              {t('create.done.viewContract')}
             </a>
           )}
           <div className="row center-row">
             <Link href="/dashboard" className="btn btn-primary">
-              Go to dashboard
+              {t('create.btn.goToDashboard')}
             </Link>
             <button
               className="btn btn-ghost"
@@ -621,7 +636,7 @@ export default function CreatePage() {
                 setUnfundedCommitment(null);
               }}
             >
-              Create another
+              {t('create.btn.createAnother')}
             </button>
           </div>
         </div>
