@@ -2,13 +2,18 @@
 
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatAmount, penaltyOf } from '@/lib/amount';
 import {
+  DEFAULT_COMMITMENT_SORT,
+  DEFAULT_COMMITMENT_STATUS,
   effectiveStatus,
+  filterAndSortCommitments,
   fmt,
   fmtUnits,
   loadCommitments,
+  normalizeCommitmentFilters,
   maturityOf,
   progressOf,
   projectedYield,
@@ -18,7 +23,10 @@ import {
   specFor,
   subscribeCommitments,
   type Commitment,
+  type CommitmentSort,
+  type CommitmentStatusFilter,
 } from '@/lib/commitments';
+import { DashboardFilters } from '@/components/DashboardFilters';
 import { PartialExitDialog } from '@/components/PartialExitDialog';
 const ConfirmDialog = dynamic(() =>
   import('@/components/ConfirmDialog').then((module) => module.ConfirmDialog),
@@ -94,7 +102,20 @@ type BalanceState =
   | { status: 'unfunded'; friendbotUrl: string }
   | { status: 'error'; message: string };
 
-export default function DashboardPage() {
+function DashboardContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const {
+    q,
+    status: statusFilter,
+    sort,
+  } = normalizeCommitmentFilters({
+    q: searchParams.get('q'),
+    status: searchParams.get('status'),
+    sort: searchParams.get('sort'),
+  });
+  const [searchInput, setSearchInput] = useState(q);
+  const pushedQRef = useRef(q);
   const { config: networkConfig } = useNetwork();
   const { status, address } = useWallet();
   const protocolStatus = useProtocolStatus();
@@ -131,6 +152,44 @@ export default function DashboardPage() {
   const [disputeRecords, setDisputeRecords] = useState<Record<string, DisputeRecord>>({});
   const [disputeError, setDisputeError] = useState<unknown>(null);
   const syncRequest = useRef(0);
+
+  const writeFilters = useCallback(
+    (next: { q: string; status: CommitmentStatusFilter; sort: CommitmentSort }) => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (next.q) params.set('q', next.q);
+      else params.delete('q');
+      if (next.status !== DEFAULT_COMMITMENT_STATUS) params.set('status', next.status);
+      else params.delete('status');
+      if (next.sort !== DEFAULT_COMMITMENT_SORT) params.set('sort', next.sort);
+      else params.delete('sort');
+      const query = params.toString();
+      router.replace(query ? `/dashboard?${query}` : '/dashboard');
+    },
+    [router, searchParams],
+  );
+
+  useEffect(() => {
+    if (q !== pushedQRef.current) {
+      pushedQRef.current = q;
+      setSearchInput(q);
+    }
+  }, [q]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const trimmed = searchInput.trim();
+      if (trimmed === q) return;
+      pushedQRef.current = trimmed;
+      writeFilters({ q: trimmed, status: statusFilter, sort });
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, q, statusFilter, sort, writeFilters]);
+
+  function clearFilters() {
+    setSearchInput('');
+    pushedQRef.current = '';
+    writeFilters({ q: '', status: DEFAULT_COMMITMENT_STATUS, sort: DEFAULT_COMMITMENT_SORT });
+  }
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
@@ -578,6 +637,11 @@ export default function DashboardPage() {
     setAnnouncement(`Commitment ${updated.id} partial exit confirmed`);
   }
 
+  const filtered = useMemo(
+    () => (list ? filterAndSortCommitments(list, { q, status: statusFilter, sort }, now) : []),
+    [list, q, statusFilter, sort, now],
+  );
+
   if (!list) return <DashboardLoading />;
 
   const target = pending ? list.find((c) => c.id === pending.id) : undefined;
@@ -673,6 +737,21 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      <p className="muted small mt">
+        Totals above include all commitments, regardless of the filters below.
+      </p>
+
+      <div className="mt">
+        <DashboardFilters
+          q={searchInput}
+          status={statusFilter}
+          sort={sort}
+          onSearchChange={setSearchInput}
+          onStatusChange={(next) => writeFilters({ q, status: next, sort })}
+          onSortChange={(next) => writeFilters({ q, status: statusFilter, sort: next })}
+        />
+      </div>
+
       <div className="row between wrap mt">
         <h2>Your commitments</h2>
         {address && status === 'connected' && (
@@ -711,9 +790,18 @@ export default function DashboardPage() {
             </button>
           </div>
         </div>
+      ) : filtered.length === 0 ? (
+        <div className="card center">
+          <p className="muted">No commitments match</p>
+          <div className="row center-row">
+            <button className="btn btn-ghost" onClick={clearFilters}>
+              Clear filters
+            </button>
+          </div>
+        </div>
       ) : (
         <div className="stack">
-          {list.map((c) => {
+          {filtered.map((c) => {
             const st = effectiveStatus(c);
             const record = disputeRecords[c.id];
             const pct = Math.round(progressOf(c) * 100);
@@ -1271,5 +1359,13 @@ export default function DashboardPage() {
         </div>
       )}
     </section>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense fallback={<DashboardLoading />}>
+      <DashboardContent />
+    </Suspense>
   );
 }
