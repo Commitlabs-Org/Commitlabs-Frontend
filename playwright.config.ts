@@ -1,7 +1,12 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = Number(process.env.PORT ?? 3000);
+const onchainSelected =
+  process.argv.includes('--project=chromium-onchain') ||
+  (process.argv.includes('--project') &&
+    process.argv[process.argv.indexOf('--project') + 1] === 'chromium-onchain');
+const PORT = Number(process.env.PORT ?? (onchainSelected ? 3001 : 3000));
 const BASE_URL = `http://localhost:${PORT}`;
+const ONCHAIN_CONTRACT_ID = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
 
 export default defineConfig({
   testDir: './e2e',
@@ -18,6 +23,13 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      testIgnore: ['**/onchain-*.spec.ts'],
+      use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'chromium-onchain',
+      testMatch: '**/onchain-*.spec.ts',
+      testIgnore: onchainSelected ? undefined : ['**/onchain-*.spec.ts'],
       use: { ...devices['Desktop Chrome'] },
     },
   ],
@@ -29,7 +41,7 @@ export default defineConfig({
     env: {
       ...process.env,
       PORT: String(PORT),
-      NEXT_PUBLIC_ESCROW_CONTRACT_ID: '',
+      NEXT_PUBLIC_ESCROW_CONTRACT_ID: onchainSelected ? ONCHAIN_CONTRACT_ID : '',
     },
   },
 });
