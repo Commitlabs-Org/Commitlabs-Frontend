@@ -15,6 +15,7 @@ contracts/
 |       |-- test_funding_window.rs # Funding-time maturity, expiry, and cancellation tests
 |       |-- test_penalty_math.rs   # Penalty rounding and minimum partial-withdrawal tests
 |       |-- test_golden_math.rs   # Shared Rust/TypeScript yield and penalty vectors
+|       |-- test_ttl.rs           # Instance and persistent storage TTL policy tests
 |       `-- test_yield_reserve.rs # Yield-pool reservation accounting tests
 `-- scripts/
     |-- deploy-testnet.sh         # Build, deploy, initialize helper
@@ -331,6 +332,18 @@ Security notes:
 - Keep secrets out of scripts and source control.
 - Export signer secrets only in the active shell session.
 - Review generated env changes before committing.
+
+## Storage and TTL
+
+Soroban archives storage entries whose time-to-live expires, so the escrow contract applies one centralized TTL policy in `escrow/src/lib.rs`:
+
+- **Instance storage** is extended by `bump_instance(env)`, called at the top of every state-changing entrypoint after `require_init` (and at the end of `initialize`). The extension uses the named `INSTANCE_TTL_THRESHOLD` and `INSTANCE_TTL_EXTEND` constants, clamped to the ledger's `max_ttl`, so admin, token, pause flag, pool balances, and `NextId` cannot be archived out from under active calls.
+- **Commitments and owner indexes** are bumped to their maturity plus `TTL_MATURITY_BUFFER_LEDGERS` whenever written. State-changing reads of a commitment also refresh its TTL.
+- **Dispute records and attestation histories** (`DataKey::Dispute(id)` and `DataKey::Attestations(id)`) are bumped on write to at least the commitment's maturity plus `TTL_MATURITY_BUFFER_LEDGERS`, so an attested or disputed record outlives the commitment it belongs to and remains available for admin resolution.
+- **Attestor allowlist entries** (`DataKey::Attestor(addr)`) are extended to the ledger maximum TTL when added, and re-bumped by `record_attestation` when the entry is read for authorization.
+- **Pending ownership transfers** (`DataKey::PendingOwner(id)`) are extended to the transfer expiry plus the maturity buffer when the offer is created.
+
+`ESTIMATED_LEDGER_SECONDS` (5s) converts maturity and expiry seconds into ledger counts for `extend_ttl`. The TTL tests in `escrow/src/test_ttl.rs` advance the ledger past the default TTL and verify that instance storage, commitment disputes, attestations, and attestor allowlist entries remain readable.
 
 ## Build and Test
 
