@@ -5,8 +5,10 @@ import { useEffect, useState } from 'react';
 import { LIVE_URL, REPO_URL } from '@/lib/config';
 import { useWallet } from '@/components/WalletProvider';
 import { useNetwork } from './NetworkProvider';
+import { useT } from '@/lib/i18n/useT';
 
 export function Footer() {
+  const t = useT();
   const { status, address } = useWallet();
   const { config } = useNetwork();
   const [isAdmin, setIsAdmin] = useState(false);
@@ -18,7 +20,6 @@ export function Footer() {
       return;
     }
 
-    // Lazy-load so freighter-api and stellar-sdk stay out of the first-load bundle of every route
     import('@/lib/soroban/admin')
       .then(({ getAdmin }) => getAdmin())
       .then((admin) => {
@@ -38,16 +39,16 @@ export function Footer() {
   return (
     <footer className="footer">
       <div className="container footer-inner">
-        <span>CommitLabs &middot; Liquidity as a commitment on Stellar Soroban</span>
+        <span>CommitLabs &middot; {t('footer.tagline')}</span>
         <span className="footer-links">
-          <Link href="/docs">Docs</Link>
-          <Link href="/protocol">Protocol health</Link>
-          {isAdmin && <Link href="/admin">Admin</Link>}
+          <Link href="/docs">{t('footer.link.docs')}</Link>
+          <Link href="/protocol">{t('footer.link.protocol')}</Link>
+          {isAdmin && <Link href="/admin">{t('footer.link.admin')}</Link>}
           <a href={LIVE_URL} target="_blank" rel="noreferrer">
-            Live demo
+            {t('footer.link.liveDemo')}
           </a>
           <a href={REPO_URL} target="_blank" rel="noreferrer">
-            GitHub
+            {t('footer.link.github')}
           </a>
           <a href={config.networkDetails.explorerBaseUrl} target="_blank" rel="noreferrer">
             {config.networkDetails.label} explorer

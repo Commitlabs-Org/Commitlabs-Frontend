@@ -46,6 +46,7 @@ import { useNetwork } from '@/components/NetworkProvider';
 import { InlineError } from '@/components/InlineError';
 import { Skeleton } from '@/components/Skeleton';
 import { TxErrorNotice } from '@/components/TxErrorNotice';
+import { useT } from '@/lib/i18n/useT';
 import DashboardLoading from './loading';
 
 interface Notice {
@@ -95,6 +96,7 @@ type BalanceState =
   | { status: 'error'; message: string };
 
 export default function DashboardPage() {
+  const t = useT();
   const { config: networkConfig } = useNetwork();
   const { status, address } = useWallet();
   const protocolStatus = useProtocolStatus();
@@ -596,7 +598,7 @@ export default function DashboardPage() {
         {announcement}
       </div>
       <div className="row between wrap">
-        <h1>Dashboard</h1>
+        <h1>{t('dashboard.title')}</h1>
         <Link href="/create" className="btn btn-primary">
           New commitment
         </Link>
@@ -701,13 +703,13 @@ export default function DashboardPage() {
       )}
       {list.length === 0 ? (
         <div className="card center">
-          <p className="muted">No commitments yet.</p>
+          <p className="muted">{t('dashboard.empty')}</p>
           <div className="row center-row">
             <Link href="/create" className="btn btn-primary">
-              Create your first
+              {t('dashboard.createFirst')}
             </Link>
             <button className="btn btn-ghost" onClick={loadSamples}>
-              Load sample commitments
+              {t('dashboard.loadSamples')}
             </button>
           </div>
         </div>

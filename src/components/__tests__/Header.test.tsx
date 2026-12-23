@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WalletState } from '@/lib/wallet';
 import { Header } from '../Header';
 import { WalletProvider } from '../WalletProvider';
+import { LocaleProvider } from '@/lib/i18n';
 
 const { connectFreighterMock, usePathnameMock } = vi.hoisted(() => ({
   connectFreighterMock: vi.fn(),
@@ -16,9 +17,11 @@ vi.mock('next/navigation', () => ({ usePathname: usePathnameMock }));
 
 function renderHeader() {
   return render(
-    <WalletProvider>
-      <Header />
-    </WalletProvider>,
+    <LocaleProvider>
+      <WalletProvider>
+        <Header />
+      </WalletProvider>
+    </LocaleProvider>,
   );
 }
 
