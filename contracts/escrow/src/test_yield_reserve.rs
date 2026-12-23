@@ -436,6 +436,22 @@ fn withdraw_yield_pool_succeeds_up_to_available_only() {
 }
 
 #[test]
+fn withdraw_to_contract_address_rejected_and_pool_unchanged() {
+    let env = Env::default();
+    let ctx = setup(&env);
+    ctx.client.deposit_yield_pool(&POOL_DEPOSIT);
+    let token = TokenClient::new(ctx.env, &ctx.token);
+    let contract_balance_before = token.balance(&ctx.contract_id);
+
+    assert_eq!(
+        ctx.client.try_withdraw_yield_pool(&ctx.contract_id, &10),
+        Err(Ok(Error::Unauthorized))
+    );
+    assert_status(&ctx, POOL_DEPOSIT, 0);
+    assert_eq!(token.balance(&ctx.contract_id), contract_balance_before);
+}
+
+#[test]
 fn withdraw_yield_pool_requires_authorization() {
     let env = Env::default();
     let ctx = setup(&env);
