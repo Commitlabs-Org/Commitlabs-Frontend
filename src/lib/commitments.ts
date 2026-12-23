@@ -7,7 +7,14 @@ import { FALLBACK_PROTOCOL_PARAMS } from './protocol';
 import type { OnChainCommitment } from './soroban/read';
 
 export type CommitmentType = RiskProfile;
-export type CommitmentStatus = 'active' | 'matured' | 'settled' | 'exited' | 'disputed' | 'violated';
+export type CommitmentStatus =
+  | 'active'
+  | 'pending_funding'
+  | 'matured'
+  | 'settled'
+  | 'exited'
+  | 'disputed'
+  | 'violated';
 
 export interface TypeSpec {
   id: CommitmentType;
@@ -79,6 +86,8 @@ export interface Commitment {
   settlementAmount?: string;
   /** Transaction hash of the confirmed settlement transaction. */
   settlementTxHash?: string;
+  /** True when the unfunded commitment was cancelled instead of refunded. */
+  cancelled?: boolean;
 }
 
 /** Result of reading persisted commitments; never throws. */
@@ -103,7 +112,15 @@ const MAX_OWNER = 256;
 const MAX_TX_HASH = 128;
 
 const TYPE_IDS = new Set<string>(TYPES.map((t) => t.id));
-const STATUS_IDS = new Set<CommitmentStatus>(['active', 'matured', 'settled', 'exited', 'disputed', 'violated']);
+const STATUS_IDS = new Set<CommitmentStatus>([
+  'active',
+  'pending_funding',
+  'matured',
+  'settled',
+  'exited',
+  'disputed',
+  'violated',
+]);
 
 export function specFor(type: CommitmentType): TypeSpec {
   return TYPES.find((t) => t.id === type) ?? TYPES[1]!;
@@ -114,11 +131,13 @@ export function fromOnChain(c: OnChainCommitment): Commitment {
   const status: CommitmentStatus = (() => {
     switch (c.status) {
       case 'Created':
+        return 'pending_funding';
       case 'Funded':
         return 'active';
       case 'Released':
         return 'settled';
       case 'Refunded':
+        return 'exited';
       case 'Cancelled':
         return 'exited';
       case 'Disputed':
@@ -154,6 +173,7 @@ export function fromOnChain(c: OnChainCommitment): Commitment {
     owner: c.owner,
     txHash: null,
     accrued_yield: c.accruedYield.toString(),
+    ...(c.status === 'Cancelled' ? { cancelled: true } : {}),
   };
 }
 
@@ -162,6 +182,7 @@ export function maturityOf(c: Commitment): number {
 }
 
 export function effectiveStatus(c: Commitment, now = Date.now()): CommitmentStatus {
+  if (c.cancelled) return 'exited';
   if (c.status === 'active' && now >= maturityOf(c)) return 'matured';
   return c.status;
 }
@@ -246,6 +267,7 @@ export function validateCommitment(value: unknown): Commitment | null {
   if (!isFiniteNumber(o.apy) || o.apy < 0) return null;
   if (!isFiniteNumber(o.createdAt) || o.createdAt < 0) return null;
   if (typeof o.status !== 'string' || !STATUS_IDS.has(o.status as CommitmentStatus)) return null;
+  if (o.cancelled !== undefined && typeof o.cancelled !== 'boolean') return null;
   if (o.owner !== null && o.owner !== undefined && !isBoundedString(o.owner, MAX_OWNER)) return null;
   if (o.txHash !== null && o.txHash !== undefined && !isBoundedString(o.txHash, MAX_TX_HASH)) {
     return null;
@@ -281,6 +303,7 @@ export function validateCommitment(value: unknown): Commitment | null {
     ...(exitTxHash ? { exitTxHash } : {}),
     ...(settlementAmount ? { settlementAmount } : {}),
     ...(settlementTxHash ? { settlementTxHash } : {}),
+    ...(o.cancelled === true ? { cancelled: true } : {}),
   };
 }
 
@@ -453,6 +476,7 @@ export function importCommitments(text: string, mode: ImportMode): ImportResult 
       txHash: local.txHash,
       owner: local.owner,
       status: local.status,
+      ...(local.cancelled ? { cancelled: true } : {}),
       ...(local.exitTxHash !== undefined ? { exitTxHash: local.exitTxHash } : {}),
       ...(local.exitAmount !== undefined ? { exitAmount: local.exitAmount } : {}),
       ...(local.exitPenaltyAmount !== undefined ? { exitPenaltyAmount: local.exitPenaltyAmount } : {}),

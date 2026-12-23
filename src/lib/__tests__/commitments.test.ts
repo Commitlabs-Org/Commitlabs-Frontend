@@ -118,6 +118,22 @@ describe('loadCommitments with legacy storage', () => {
     expect(loadCommitments().items).toEqual([sample]);
     expect(window.localStorage.getItem(KEY)).toBe(before);
   });
+
+  it('keeps pending-funding records valid in the current storage version', () => {
+    store({
+      version: 3,
+      items: [record({ amount: '25000000000', status: 'pending_funding' })],
+    });
+
+    const result = loadCommitments();
+
+    expect(result.dropped).toBe(0);
+    expect(result.items[0]?.status).toBe('pending_funding');
+    expect(stored()).toMatchObject({
+      version: 3,
+      items: [{ status: 'pending_funding' }],
+    });
+  });
 });
 
 describe('projectedYield', () => {
@@ -152,8 +168,8 @@ const base: Commitment = {
 };
 
 describe('CommitmentStatus validation', () => {
-  it('accepts disputed and violated statuses', () => {
-    for (const status of ['disputed', 'violated']) {
+  it('accepts pending funding, disputed, and violated statuses', () => {
+    for (const status of ['pending_funding', 'disputed', 'violated']) {
       const c = validateCommitment({ ...base, status });
       expect(c?.status).toBe(status);
     }
@@ -190,7 +206,7 @@ describe('fromOnChain', () => {
   } as const;
 
   it.each([
-    ['Created', 'active'],
+    ['Created', 'pending_funding'],
     ['Funded', 'active'],
     ['Released', 'settled'],
     ['Refunded', 'exited'],
