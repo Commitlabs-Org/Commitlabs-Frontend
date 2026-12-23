@@ -63,9 +63,12 @@ describe('getEscrowClient', () => {
     expect(client.options.allowHttp).toBe(true);
   });
 
-  it('delegates signTransaction to the provided signer function when returning string (Freighter)', async () => {
-    const mockFreighterSign = vi.fn().mockResolvedValue('AAAA_SIGNED_TRANSACTION_XDR');
+  it('delegates signTransaction to the provided signer function returning a Freighter v6 object', async () => {
     const publicKey = 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVWAC';
+    const mockFreighterSign = vi.fn().mockResolvedValue({
+      signedTxXdr: 'AAAA_SIGNED_TRANSACTION_XDR',
+      signerAddress: publicKey,
+    });
 
     const client = getEscrowClient({
       publicKey,
@@ -95,10 +98,32 @@ describe('getEscrowClient', () => {
     });
   });
 
-  it('delegates signTransaction to the provided signer function when returning an object', async () => {
+  it('still accepts a legacy string signer result', async () => {
+    const mockFreighterSign = vi.fn().mockResolvedValue('AAAA_LEGACY_XDR');
+    const publicKey = 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVWAC';
+
+    const client = getEscrowClient({
+      publicKey,
+      signTransaction: mockFreighterSign,
+    });
+
+    const result = await (client.options.signTransaction as any)('AAAA_UNSIGNED_TRANSACTION_XDR', {
+      networkPassphrase: defaultPassphrase,
+      address: publicKey,
+    });
+
+    expect(result).toEqual({
+      signedTxXdr: 'AAAA_LEGACY_XDR',
+      signerAddress: publicKey,
+    });
+  });
+
+  it('passes through a signer error object unchanged', async () => {
+    const signerError = { code: 4001, message: 'User declined access' };
     const mockSigner = vi.fn().mockResolvedValue({
-      signedTxXdr: 'AAAA_OBJECT_XDR',
-      signerAddress: 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVWAC',
+      signedTxXdr: '',
+      signerAddress: '',
+      error: signerError,
     });
 
     const client = getEscrowClient({
@@ -109,10 +134,10 @@ describe('getEscrowClient', () => {
       networkPassphrase: defaultPassphrase,
     });
 
-    expect(mockSigner).toHaveBeenCalledTimes(1);
     expect(result).toEqual({
-      signedTxXdr: 'AAAA_OBJECT_XDR',
-      signerAddress: 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVWAC',
+      signedTxXdr: '',
+      signerAddress: '',
+      error: signerError,
     });
   });
 

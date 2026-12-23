@@ -1,5 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fetchXlmBalance } from './wallet';
+import { getAddress, getNetwork, requestAccess, signTransaction } from '@stellar/freighter-api';
+import {
+  connectFreighter,
+  fetchXlmBalance,
+  getWalletAddress,
+  getWalletNetworkPassphrase,
+  signWithWallet,
+} from './wallet';
+import { TxError } from './soroban/errors';
+
+vi.mock('@stellar/freighter-api', () => ({
+  requestAccess: vi.fn(),
+  getAddress: vi.fn(),
+  getNetwork: vi.fn(),
+  signTransaction: vi.fn(),
+}));
 
 describe('wallet.ts - fetchXlmBalance', () => {
   const originalFetch = global.fetch;
@@ -94,5 +109,138 @@ describe('wallet.ts - fetchXlmBalance', () => {
     });
 
     expect(res.status).toBe('error');
+  });
+});
+
+describe('wallet.ts - Freighter adapter', () => {
+  const TEST_PASSPHRASE = 'Test SDF Network ; September 2015';
+  const ADDRESS = 'GABC1234XYZW5678';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('getWalletAddress returns the address from Freighter getAddress', async () => {
+    vi.mocked(getAddress).mockResolvedValue({ address: ADDRESS });
+
+    await expect(getWalletAddress()).resolves.toBe(ADDRESS);
+  });
+
+  it('getWalletAddress converts a Freighter error object into a failed TxError with a hint', async () => {
+    vi.mocked(getAddress).mockResolvedValue({
+      address: '',
+      error: { code: 5000, message: 'Freighter is not connected' },
+    });
+
+    await expect(getWalletAddress()).rejects.toMatchObject({
+      name: 'TxError',
+      kind: 'failed',
+      hint: expect.any(String),
+      details: 'Freighter is not connected',
+    });
+  });
+
+  it('getWalletAddress maps a rejected error object to a rejected TxError with a hint', async () => {
+    vi.mocked(getAddress).mockResolvedValue({
+      address: '',
+      error: { code: 4001, message: 'User declined access' },
+    });
+
+    try {
+      await getWalletAddress();
+      expect.fail('Expected getWalletAddress to reject');
+    } catch (err) {
+      expect(err).toBeInstanceOf(TxError);
+      expect((err as TxError).kind).toBe('rejected');
+      expect((err as TxError).hint).toBeTruthy();
+    }
+  });
+
+  it('getWalletNetworkPassphrase returns the passphrase from Freighter getNetwork', async () => {
+    vi.mocked(getNetwork).mockResolvedValue({ network: 'TESTNET', networkPassphrase: TEST_PASSPHRASE });
+
+    await expect(getWalletNetworkPassphrase()).resolves.toBe(TEST_PASSPHRASE);
+  });
+
+  it('getWalletNetworkPassphrase converts a Freighter error object into a failed TxError with a hint', async () => {
+    vi.mocked(getNetwork).mockResolvedValue({
+      network: '',
+      networkPassphrase: '',
+      error: { code: 5000, message: 'Freighter extension not found' },
+    });
+
+    await expect(getWalletNetworkPassphrase()).rejects.toMatchObject({
+      name: 'TxError',
+      kind: 'failed',
+      hint: expect.any(String),
+    });
+  });
+
+  it('signWithWallet passes the network passphrase and returns signedTxXdr', async () => {
+    vi.mocked(signTransaction).mockResolvedValue({
+      signedTxXdr: 'SIGNED_XDR',
+      signerAddress: ADDRESS,
+    });
+
+    await expect(signWithWallet('UNSIGNED_XDR', TEST_PASSPHRASE)).resolves.toBe('SIGNED_XDR');
+    expect(signTransaction).toHaveBeenCalledWith('UNSIGNED_XDR', {
+      networkPassphrase: TEST_PASSPHRASE,
+    });
+  });
+
+  it('maps signTransaction error object to rejected TxError with a hint', async () => {
+    vi.mocked(signTransaction).mockResolvedValue({
+      signedTxXdr: '',
+      signerAddress: '',
+      error: { code: 4001, message: 'User declined access' },
+    });
+
+    try {
+      await signWithWallet('UNSIGNED_XDR', TEST_PASSPHRASE);
+      expect.fail('Expected signWithWallet to reject');
+    } catch (err) {
+      expect(err).toBeInstanceOf(TxError);
+      expect((err as TxError).kind).toBe('rejected');
+      expect((err as TxError).hint).toBeTruthy();
+    }
+  });
+
+  it('maps a generic signTransaction error object to failed TxError with a hint', async () => {
+    vi.mocked(signTransaction).mockResolvedValue({
+      signedTxXdr: '',
+      signerAddress: '',
+      error: { code: 5000, message: 'Signing failed' },
+    });
+
+    await expect(signWithWallet('UNSIGNED_XDR', TEST_PASSPHRASE)).rejects.toMatchObject({
+      name: 'TxError',
+      kind: 'failed',
+      hint: expect.any(String),
+    });
+  });
+
+  it('connectFreighter requests access and records the wallet network passphrase', async () => {
+    vi.mocked(requestAccess).mockResolvedValue({ address: ADDRESS });
+    vi.mocked(getNetwork).mockResolvedValue({ network: 'TESTNET', networkPassphrase: TEST_PASSPHRASE });
+
+    await expect(connectFreighter()).resolves.toEqual({
+      status: 'connected',
+      address: ADDRESS,
+      message: null,
+      networkPassphrase: TEST_PASSPHRASE,
+    });
+  });
+
+  it('connectFreighter reports declined access as an error state', async () => {
+    vi.mocked(requestAccess).mockResolvedValue({
+      address: '',
+      error: { code: 4001, message: 'User declined access' },
+    });
+
+    await expect(connectFreighter()).resolves.toEqual({
+      status: 'error',
+      address: null,
+      message: 'Wallet access was not granted.',
+    });
   });
 });
