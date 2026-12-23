@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Keypair, Operation, nativeToScVal } from '@stellar/stellar-sdk';
 import { formatFeeXlm, invokeContract, prepareInvocation, simulateRead, submitPrepared } from '../tx';
-import { isConnected, getPublicKey, signTransaction } from '@stellar/freighter-api';
+import { TxError } from '../errors';
+import { getAddress, getNetwork, signTransaction } from '@stellar/freighter-api';
 
 const mockSendTransaction = vi.fn();
 const mockPollTransaction = vi.fn();
@@ -22,14 +23,14 @@ vi.mock('@/lib/config', () => {
     escrowContractId: 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHP',
     passphrase: 'Test SDF Network ; September 2015',
     sorobanRpcUrl: 'https://rpc-futurenet.stellar.org',
-    networkDetails: { label: 'Futurenet' },
+    networkDetails: { label: 'Testnet' },
   };
   return { config, getActiveConfig: () => config };
 });
 
 vi.mock('@stellar/freighter-api', () => ({
-  isConnected: vi.fn(),
-  getPublicKey: vi.fn(),
+  getAddress: vi.fn(),
+  getNetwork: vi.fn(),
   signTransaction: vi.fn(),
 }));
 
@@ -65,9 +66,15 @@ import { rpc } from '@stellar/stellar-sdk';
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(isConnected).mockResolvedValue(true);
-  vi.mocked(getPublicKey).mockResolvedValue('GCALLER');
-  vi.mocked(signTransaction).mockResolvedValue('signed');
+  vi.mocked(getAddress).mockResolvedValue({ address: 'GCALLER' });
+  vi.mocked(getNetwork).mockResolvedValue({
+    network: 'TESTNET',
+    networkPassphrase: 'Test SDF Network ; September 2015',
+  });
+  vi.mocked(signTransaction).mockResolvedValue({
+    signedTxXdr: 'signed',
+    signerAddress: 'GCALLER',
+  });
   mockGetAccount.mockResolvedValue({ sequence: '1' });
   mockGetLatestLedger.mockResolvedValue({ sequence: 100 });
   mockSimulateTransaction.mockResolvedValue({
@@ -116,10 +123,53 @@ describe('invokeContract', () => {
   });
 
   it('throws when wallet is not connected', async () => {
-    vi.mocked(isConnected).mockResolvedValue(false);
+    vi.mocked(getAddress).mockResolvedValue({
+      address: '',
+      error: { code: 5000, message: 'Freighter is not connected' },
+    });
     await expect(
       invokeContract({ method: 'dispute', args: [], source: 'GCALLER', signer: 'GCALLER' }),
     ).rejects.toThrow('Freighter wallet is not connected.');
+  });
+
+  it('maps signTransaction error object to TxError', async () => {
+    const prepared = await prepareInvocation({
+      method: 'dispute',
+      args: [],
+      source: 'GCALLER',
+      signer: 'GCALLER',
+    });
+    vi.mocked(signTransaction).mockResolvedValue({
+      signedTxXdr: '',
+      signerAddress: '',
+      error: { code: 4001, message: 'User declined access' },
+    });
+
+    await expect(submitPrepared(prepared)).rejects.toMatchObject({
+      name: 'TxError',
+      kind: 'rejected',
+      hint: expect.any(String),
+    });
+  });
+
+  it('maps a generic signTransaction error object to a failed TxError with a hint', async () => {
+    const prepared = await prepareInvocation({
+      method: 'dispute',
+      args: [],
+      source: 'GCALLER',
+      signer: 'GCALLER',
+    });
+    vi.mocked(signTransaction).mockResolvedValue({
+      signedTxXdr: '',
+      signerAddress: '',
+      error: { code: 5000, message: 'Signing failed' },
+    });
+
+    await expect(submitPrepared(prepared)).rejects.toMatchObject({
+      name: 'TxError',
+      kind: 'failed',
+      hint: expect.any(String),
+    });
   });
 
   it('throws on simulation error', async () => {
@@ -189,6 +239,34 @@ describe('prepareInvocation and submitPrepared', () => {
       networkPassphrase: 'Test SDF Network ; September 2015',
     });
     expect(res.transactionHash).toBe('tx-hash');
+  });
+
+  it('rejects when wallet network differs before simulating', async () => {
+    vi.mocked(getNetwork).mockResolvedValue({
+      network: 'MAINNET',
+      networkPassphrase: 'Public Global Stellar Network ; July 2015',
+    });
+
+    try {
+      await prepareInvocation({
+        method: 'dispute',
+        args: [],
+        source: 'GCALLER',
+        signer: 'GCALLER',
+      });
+      expect.fail('Expected prepareInvocation to reject');
+    } catch (err) {
+      expect(err).toBeInstanceOf(TxError);
+      const txError = err as TxError;
+      expect(txError.kind).toBe('wrong-network');
+      expect(txError.message).toContain('Testnet');
+      expect(txError.message).toContain('Mainnet');
+      expect(txError.message).toContain('Public Global Stellar Network ; July 2015');
+      expect(txError.message).toContain('Test SDF Network ; September 2015');
+      expect(txError.hint).toBeTruthy();
+    }
+    expect(mockSimulateTransaction).not.toHaveBeenCalled();
+    expect(mockGetAccount).not.toHaveBeenCalled();
   });
 });
 
