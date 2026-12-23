@@ -46,6 +46,7 @@ import { YieldCoverageChip } from '@/components/YieldCoverageChip';
 import { fetchXlmBalance } from '@/lib/wallet';
 import { shortAddress } from '@/lib/format';
 import type { DecodedEscrowEvent } from '@/lib/soroban/events';
+import type { IncomingTransferOffer } from '@/lib/soroban/escrow';
 import { DISPUTE_CATEGORY_LABELS, type DisputeRecord } from '@/lib/soroban/dispute';
 import { explorerTx } from '@/lib/config';
 import { useNetwork } from '@/components/NetworkProvider';
@@ -63,6 +64,21 @@ interface Notice {
 type PendingAction = { kind: 'exit' | 'remove' | 'fund' | 'cancel'; id: string };
 
 const WEEK_MS = 7 * 86_400_000;
+
+function formatTransferCountdown(target: Date, from: number): string {
+  const diffMs = target.getTime() - from;
+  if (diffMs <= 0) return 'Expired';
+  const totalSeconds = Math.floor(diffMs / 1000);
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  if (days > 0) return `${days}d ${hours}h ${minutes}m`;
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+}
 
 type BalanceState =
   | { status: 'idle' }
@@ -108,6 +124,11 @@ function DashboardContent() {
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [balanceState, setBalanceState] = useState<BalanceState>({ status: 'idle' });
   const [disputeRecords, setDisputeRecords] = useState<Record<string, DisputeRecord>>({});
+  const [incomingTransfers, setIncomingTransfers] = useState<IncomingTransferOffer[]>([]);
+  const [incomingLoading, setIncomingLoading] = useState(false);
+  const [acceptOfferTarget, setAcceptOfferTarget] = useState<IncomingTransferOffer | null>(null);
+  const [acceptPending, setAcceptPending] = useState(false);
+  const [acceptError, setAcceptError] = useState<unknown>(null);
   const syncRequest = useRef(0);
 
   const writeFilters = useCallback(
@@ -257,6 +278,52 @@ function DashboardContent() {
       setLastSyncedAt(null);
     }
   }, [address, status, syncChain]);
+
+  const isDemoMode = Boolean(list && list.length > 0 && list.every((c) => c.demo));
+
+  const loadIncomingTransfers = useCallback(async () => {
+    if (!address || status !== 'connected' || isDemoMode) {
+      setIncomingTransfers([]);
+      setIncomingLoading(false);
+      return;
+    }
+    setIncomingLoading(true);
+    try {
+      const { listIncomingTransfers } = await import('@/lib/soroban/escrow');
+      const offers = await listIncomingTransfers(address);
+      setIncomingTransfers(offers);
+    } catch {
+      setIncomingTransfers([]);
+    } finally {
+      setIncomingLoading(false);
+    }
+  }, [address, status, isDemoMode]);
+
+  useEffect(() => {
+    void loadIncomingTransfers();
+  }, [loadIncomingTransfers]);
+
+  const handleConfirmAcceptTransfer = async () => {
+    if (!address || !acceptOfferTarget) return;
+    setAcceptPending(true);
+    setAcceptError(null);
+    try {
+      const { acceptTransfer } = await import('@/lib/soroban/escrow');
+      await acceptTransfer({
+        commitmentId: acceptOfferTarget.id,
+        caller: address,
+      });
+      setIncomingTransfers((prev) => prev.filter((item) => item.id !== acceptOfferTarget.id));
+      setAnnouncement(`Accepted ownership transfer for commitment #${acceptOfferTarget.id}.`);
+      setAcceptOfferTarget(null);
+      void syncChain(true);
+    } catch (err) {
+      setAcceptError(err);
+      setAcceptOfferTarget(null);
+    } finally {
+      setAcceptPending(false);
+    }
+  };
 
   useEffect(() => {
     if (address) {
@@ -1124,6 +1191,74 @@ function DashboardContent() {
         withinGrace={
           partialExitDialog ? exitBreakdown(partialExitDialog, gracePeriodSeconds).inGracePeriod : false
         }
+      {status === 'connected' && Boolean(address) && !isDemoMode && (
+        <section id="incoming-transfers" className="mt" aria-label="Incoming transfers">
+          <div className="row between wrap">
+            <h2>Incoming transfers</h2>
+          </div>
+          {acceptError != null && (
+            <div className="notice" role="alert">
+              <TxErrorNotice error={acceptError} />
+              <button
+                className="btn btn-ghost btn-sm"
+                style={{ marginLeft: '10px' }}
+                onClick={() => setAcceptError(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+          {incomingLoading ? (
+            <div className="card center">
+              <p className="muted">Loading incoming transfer offers...</p>
+            </div>
+          ) : incomingTransfers.length === 0 ? (
+            <div className="card center">
+              <p className="muted">No incoming ownership transfer offers.</p>
+            </div>
+          ) : (
+            <div className="stack">
+              {incomingTransfers.map((offer) => (
+                <div key={offer.id} className="card row between wrap">
+                  <div className="row gap wrap">
+                    <Link href={`/commitments/${offer.id}`} className="link">
+                      Commitment #{offer.id}
+                    </Link>
+                    <b>
+                      {formatAmount(BigInt(offer.amount))} {offer.asset}
+                    </b>
+                    <span className="muted small">
+                      Expires in {formatTransferCountdown(offer.expiresAt, now)}
+                    </span>
+                  </div>
+                  <button
+                    className="btn btn-primary"
+                    disabled={acceptPending}
+                    onClick={() => setAcceptOfferTarget(offer)}
+                  >
+                    Accept
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <ConfirmDialog
+            open={!!acceptOfferTarget}
+            title="Accept ownership transfer?"
+            description={
+              acceptOfferTarget
+                ? `Accept ownership of commitment #${acceptOfferTarget.id} (${formatAmount(BigInt(acceptOfferTarget.amount))} ${acceptOfferTarget.asset})? You will become the new owner.`
+                : undefined
+            }
+            confirmLabel="Accept transfer"
+            cancelLabel="Cancel"
+            pending={acceptPending}
+            onConfirm={handleConfirmAcceptTransfer}
+            onCancel={() => setAcceptOfferTarget(null)}
+          />
+        </section>
+      )}
+
       <div className="row between wrap mt">
         <h2>Recent activity</h2>
         <Link href="/activity" className="btn btn-ghost small">

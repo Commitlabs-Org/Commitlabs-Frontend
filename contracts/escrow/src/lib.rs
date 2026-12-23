@@ -139,6 +139,8 @@ pub enum DataKey {
     PendingAdmin,
     /// Pending ownership transfer for a commitment, keyed by commitment id.
     PendingOwner(u64),
+    /// Index of commitment ids with pending ownership transfers addressed to a recipient.
+    IncomingOffers(Address),
 }
 
 /// Risk profile chosen at creation time. Determines the early-exit penalty
@@ -1511,6 +1513,14 @@ impl EscrowContract {
             .checked_add(TRANSFER_EXPIRY_SECONDS)
             .ok_or(Error::InvalidDuration)?;
 
+        if let Some(previous) = env
+            .storage()
+            .persistent()
+            .get::<DataKey, PendingTransfer>(&DataKey::PendingOwner(commitment_id))
+        {
+            Self::deindex_incoming_offer(&env, &previous.to, commitment_id);
+        }
+
         let pending = PendingTransfer {
             to: new_owner.clone(),
             expires_at,
@@ -1530,6 +1540,8 @@ impl EscrowContract {
             ttl_ledgers / PENDING_OWNER_TTL_THRESHOLD_DIVISOR,
             ttl_ledgers,
         );
+
+        Self::index_incoming_offer(&env, &new_owner, commitment_id, ttl_ledgers);
 
         env.events().publish(
             (Symbol::new(&env, "ownership_transfer_offered"), c.owner),
@@ -1583,6 +1595,7 @@ impl EscrowContract {
         Self::save(&env, &c);
 
         // Clear the pending transfer
+        Self::deindex_incoming_offer(&env, &pending.to, commitment_id);
         env.storage()
             .persistent()
             .remove(&DataKey::PendingOwner(commitment_id));
@@ -1621,6 +1634,14 @@ impl EscrowContract {
             return Err(Error::NoPendingTransfer);
         }
 
+        if let Some(pending) = env
+            .storage()
+            .persistent()
+            .get::<DataKey, PendingTransfer>(&DataKey::PendingOwner(commitment_id))
+        {
+            Self::deindex_incoming_offer(&env, &pending.to, commitment_id);
+        }
+
         env.storage()
             .persistent()
             .remove(&DataKey::PendingOwner(commitment_id));
@@ -1646,6 +1667,57 @@ impl EscrowContract {
     /// (oldest first, newest last). Kept for ABI compatibility; new callers
     /// that render history should use `get_attestations_page` (newest first)
     /// together with `get_attestation_count` for the lifetime total.
+    /// Return a paginated list of non-expired commitment ids with pending ownership
+    /// transfers addressed to `recipient`.
+    pub fn get_incoming_transfers(
+        env: Env,
+        recipient: Address,
+        start: u32,
+        limit: u32,
+    ) -> Vec<u64> {
+        let capped_limit = limit.min(MAX_OWNER_COMMITMENTS_PAGE_LIMIT);
+        let mut page = Vec::new(&env);
+        if capped_limit == 0 {
+            return page;
+        }
+
+        let ids: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::IncomingOffers(recipient.clone()))
+            .unwrap_or_else(|| Vec::new(&env));
+
+        let now = env.ledger().timestamp();
+        let mut matched: u32 = 0;
+        let mut i: u32 = 0;
+
+        while i < ids.len() {
+            let commitment_id = ids.get(i).unwrap();
+            i += 1;
+
+            let is_active = env
+                .storage()
+                .persistent()
+                .get::<DataKey, PendingTransfer>(&DataKey::PendingOwner(commitment_id))
+                .map(|pending| pending.to == recipient && now <= pending.expires_at)
+                .unwrap_or(false);
+
+            if !is_active {
+                continue;
+            }
+
+            if matched >= start {
+                page.push_back(commitment_id);
+                if page.len() >= capped_limit {
+                    break;
+                }
+            }
+            matched += 1;
+        }
+
+        page
+    }
+
     pub fn get_attestations(env: Env, commitment_id: u64) -> Vec<AttestationRecord> {
         env.storage()
             .persistent()
@@ -1850,9 +1922,68 @@ impl EscrowContract {
     /// Clear any pending ownership transfer for a commitment.
     /// Called when a commitment leaves the Funded state.
     fn clear_pending_ownership(env: &Env, commitment_id: u64) {
+        if let Some(pending) = env
+            .storage()
+            .persistent()
+            .get::<DataKey, PendingTransfer>(&DataKey::PendingOwner(commitment_id))
+        {
+            Self::deindex_incoming_offer(&env, &pending.to, commitment_id);
+        }
+
         env.storage()
             .persistent()
             .remove(&DataKey::PendingOwner(commitment_id));
+    }
+
+    fn index_incoming_offer(env: &Env, recipient: &Address, commitment_id: u64, ttl_ledgers: u32) {
+        let key = DataKey::IncomingOffers(recipient.clone());
+        let mut ids: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(env));
+
+        let mut exists = false;
+        let mut i: u32 = 0;
+        while i < ids.len() {
+            if ids.get(i).unwrap() == commitment_id {
+                exists = true;
+                break;
+            }
+            i += 1;
+        }
+
+        if !exists {
+            ids.push_back(commitment_id);
+        }
+
+        env.storage().persistent().set(&key, &ids);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, ttl_ledgers / 2, ttl_ledgers);
+    }
+
+    fn deindex_incoming_offer(env: &Env, recipient: &Address, commitment_id: u64) {
+        let key = DataKey::IncomingOffers(recipient.clone());
+        let Some(ids) = env.storage().persistent().get::<DataKey, Vec<u64>>(&key) else {
+            return;
+        };
+
+        let mut i: u32 = 0;
+        let mut out: Vec<u64> = Vec::new(env);
+        while i < ids.len() {
+            let cur = ids.get(i).unwrap();
+            if cur != commitment_id {
+                out.push_back(cur);
+            }
+            i += 1;
+        }
+
+        if out.is_empty() {
+            env.storage().persistent().remove(&key);
+        } else {
+            env.storage().persistent().set(&key, &out);
+        }
     }
 
     fn publish_commitment_event<T>(env: &Env, name: &str, c: &Commitment, data: T)

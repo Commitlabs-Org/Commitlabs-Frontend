@@ -9,6 +9,8 @@ import {
   earlyExitCommitment,
   settleCommitment,
   cancelCommitment,
+  listIncomingTransfers,
+  acceptTransfer,
 } from '@/lib/soroban/escrow';
 import { fundCommitment } from '@/lib/soroban/create';
 import { useProtocolParams } from '@/lib/protocol';
@@ -61,6 +63,8 @@ vi.mock('@/lib/soroban/escrow', async (importOriginal) => {
     earlyExitCommitment: vi.fn(),
     settleCommitment: vi.fn(),
     cancelCommitment: vi.fn(),
+    listIncomingTransfers: vi.fn(),
+    acceptTransfer: vi.fn(),
     MAX_DISPUTE_REASON: 1000,
   };
 });
@@ -116,6 +120,8 @@ beforeEach(() => {
   });
   vi.mocked(fundCommitment).mockResolvedValue({ txHash: 'fund-tx-hash' });
   vi.mocked(cancelCommitment).mockResolvedValue({ transactionHash: 'cancel-tx-hash' });
+  vi.mocked(listIncomingTransfers).mockResolvedValue([]);
+  vi.mocked(acceptTransfer).mockResolvedValue({ transactionHash: 'accept-tx-hash' });
   vi.mocked(useProtocolParams).mockReturnValue({
     params: {
       penalties: { safe: 200, balanced: 500, aggressive: 1000 },
@@ -629,5 +635,60 @@ describe('dashboard URL filters', () => {
 
     await user.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(replaceMock).toHaveBeenCalledWith('/dashboard');
+  });
+});
+
+describe('DashboardPage — incoming ownership transfers', () => {
+  it('renders incoming transfer offers with id, amount, expiry countdown, and Accept flow', async () => {
+    const user = userEvent.setup();
+    const expiresAt = new Date(Date.now() + 2 * DAY);
+    vi.mocked(listIncomingTransfers).mockResolvedValue([
+      {
+        id: '99',
+        amount: '5000000000',
+        asset: 'XLM',
+        owner: 'GSENDER',
+        expiresAt,
+        rawExpiresAt: BigInt(Math.floor(expiresAt.getTime() / 1000)),
+      },
+    ]);
+
+    render(<DashboardPage />);
+
+    const section = await screen.findByRole('region', { name: 'Incoming transfers' });
+    expect(within(section).getByText('Commitment #99')).toBeTruthy();
+    expect(within(section).getByText(`${formatAmount(5000000000n)} XLM`)).toBeTruthy();
+    expect(within(section).getByText(/Expires in/)).toBeTruthy();
+
+    const acceptBtn = within(section).getByRole('button', { name: 'Accept' });
+    await user.click(acceptBtn);
+
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Accept transfer' }));
+
+    await waitFor(() => {
+      expect(acceptTransfer).toHaveBeenCalledWith({
+        commitmentId: '99',
+        caller: 'GCALLER',
+      });
+    });
+  });
+
+  it('hides incoming transfers section in demo mode', async () => {
+    seed = [
+      {
+        ...base,
+        id: 'demo-only',
+        amount: '1000000000',
+        durationDays: 30,
+        createdAt: now - 5 * DAY,
+        status: 'active',
+        demo: true,
+      } as Commitment,
+    ];
+
+    render(<DashboardPage />);
+    await screen.findByText('demo-only');
+    expect(screen.queryByRole('region', { name: 'Incoming transfers' })).toBeNull();
   });
 });

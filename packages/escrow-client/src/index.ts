@@ -525,6 +525,13 @@ export interface Client {
   get_pending_owner: ({commitment_id}: {commitment_id: u64}, options?: MethodOptions) => Promise<AssembledTransaction<Option<PendingTransfer>>>
 
   /**
+   * Construct and simulate a get_incoming_transfers transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Return a paginated list of non-expired commitment ids with pending ownership
+   * transfers addressed to `recipient`.
+   */
+  get_incoming_transfers: ({recipient, start, limit}: {recipient: string, start: u32, limit: u32}, options?: MethodOptions) => Promise<AssembledTransaction<Array<u64>>>
+
+  /**
    * Construct and simulate a set_fee_recipient transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    * Update the fee recipient. Only the current admin may call this.
    * 
@@ -811,6 +818,7 @@ export class Client extends ContractClient {
         create_commitment: this.txFromJSON<Result<u64>>,
         get_pending_admin: this.txFromJSON<Option<string>>,
         get_pending_owner: this.txFromJSON<Option<PendingTransfer>>,
+        get_incoming_transfers: this.txFromJSON<Array<u64>>,
         set_fee_recipient: this.txFromJSON<Result<void>>,
         settle_commitment: this.txFromJSON<Result<SettlementResult>>,
         deposit_yield_pool: this.txFromJSON<Result<void>>,

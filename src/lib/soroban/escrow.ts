@@ -1,5 +1,6 @@
 import { invokeContract, prepareInvocation, simulateRead, submitPrepared, type PreparedInvocation } from './tx';
 import { Address, nativeToScVal, scValToNative, StrKey, xdr } from '@stellar/stellar-sdk';
+import { getCommitment, simulateEscrowRead, type ReadOptions } from './read';
 import { TxError } from './errors';
 import {
   DisputeCategory,
@@ -109,6 +110,15 @@ export interface RefundPartialResult {
 
 export interface PendingTransferRecord {
   to: string;
+  expiresAt: Date;
+  rawExpiresAt: bigint;
+}
+
+export interface IncomingTransferOffer {
+  id: string;
+  amount: string;
+  asset: string;
+  owner: string;
   expiresAt: Date;
   rawExpiresAt: bigint;
 }
@@ -777,4 +787,77 @@ export async function cancelTransfer({
     source: caller,
     signer: caller,
   });
+}
+
+const INCOMING_TRANSFER_PAGE_LIMIT = 100;
+
+/**
+ * List all active (non-expired) incoming ownership transfer offers addressed to
+ * `recipient`, paging through `get_incoming_transfers` like `listOwnerCommitmentIds`.
+ */
+export async function listIncomingTransfers(
+  recipient: string,
+  options?: ReadOptions,
+): Promise<IncomingTransferOffer[]> {
+  if (!recipient || !StrKey.isValidEd25519PublicKey(recipient)) {
+    return [];
+  }
+
+  const ids: string[] = [];
+  let start = 0;
+
+  while (true) {
+    const raw = await simulateEscrowRead(
+      'get_incoming_transfers',
+      [
+        new Address(recipient).toScVal(),
+        nativeToScVal(start, { type: 'u32' }),
+        nativeToScVal(INCOMING_TRANSFER_PAGE_LIMIT, { type: 'u32' }),
+      ],
+      options,
+    );
+    if (!Array.isArray(raw)) {
+      throw new TypeError('Expected a page of incoming transfer IDs from Soroban.');
+    }
+
+    const page = raw.map((value) => {
+      const id = BigInt(value as string | number | bigint);
+      if (id < 0n) throw new TypeError('Incoming transfer commitment IDs cannot be negative.');
+      return id.toString();
+    });
+    if (page.length === 0) break;
+
+    ids.push(...page);
+    start += page.length;
+    if (page.length < INCOMING_TRANSFER_PAGE_LIMIT) break;
+  }
+
+  if (ids.length === 0) return [];
+
+  const now = Date.now();
+  const offers = await Promise.all(
+    ids.map(async (id): Promise<IncomingTransferOffer | null> => {
+      try {
+        const [commitment, pending] = await Promise.all([
+          getCommitment(id, options),
+          getPendingOwner(id, recipient),
+        ]);
+        if (!pending || pending.expiresAt.getTime() <= now) {
+          return null;
+        }
+        return {
+          id,
+          amount: commitment.amount.toString(),
+          asset: 'XLM',
+          owner: commitment.owner,
+          expiresAt: pending.expiresAt,
+          rawExpiresAt: pending.rawExpiresAt,
+        };
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  return offers.filter((offer): offer is IncomingTransferOffer => offer !== null);
 }
