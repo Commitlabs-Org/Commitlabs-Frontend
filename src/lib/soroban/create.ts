@@ -1,8 +1,11 @@
-import { signTransaction } from '@stellar/freighter-api';
 import { getActiveConfig } from '@/lib/config';
 import { getDeploymentTokenId } from '@/lib/deployments';
+import { signWithWallet } from '@/lib/wallet';
 import { CONTRACT_ERRORS, EscrowErrorCode, TxError, toTxError } from '@/lib/soroban/errors';
 import { getEscrowClient, RISK_PROFILES, type EscrowSignTransactionFn } from '@/lib/soroban/escrow-client';
+
+const defaultWalletSigner: EscrowSignTransactionFn = (xdr, opts) =>
+  signWithWallet(xdr, opts?.networkPassphrase ?? getActiveConfig().passphrase);
 
 export type CreateRiskKey = keyof typeof RISK_PROFILES;
 
@@ -155,7 +158,7 @@ export async function createAndFundCommitment({
   const tokenAddress = resolveTokenAddress(asset);
   const client = getEscrowClient({
     publicKey: owner,
-    signTransaction: customSigner ?? signTransaction,
+    signTransaction: customSigner ?? defaultWalletSigner,
   });
 
   let commitmentId: bigint;
@@ -217,7 +220,7 @@ export async function fundCommitment({
   const id = toBigIntId(commitmentId);
   const client = getEscrowClient({
     publicKey: owner,
-    signTransaction: customSigner ?? signTransaction,
+    signTransaction: customSigner ?? defaultWalletSigner,
   });
 
   try {

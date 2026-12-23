@@ -18,8 +18,12 @@ const LINKS = [
 
 export function Header() {
   const path = usePathname();
-  const { status, address, connect, disconnect } = useWallet();
+  const { status, address, networkPassphrase, connect, disconnect } = useWallet();
   const { network, setNetwork } = useNetwork();
+  const walletNetwork = networkPassphrase
+    ? (Object.values(NETWORKS).find((n) => n.passphrase === networkPassphrase)?.label ??
+      networkPassphrase)
+    : null;
   return (
     <header className="header">
       <div className="container header-inner">
@@ -57,8 +61,13 @@ export function Header() {
         <NotificationBell />
         <ThemeToggle />
         {status === 'connected' && address ? (
-          <button className="btn btn-ghost" onClick={disconnect} title="Disconnect wallet">
+          <button
+            className="btn btn-ghost"
+            onClick={disconnect}
+            title={walletNetwork ? `Disconnect wallet (Freighter on ${walletNetwork})` : 'Disconnect wallet'}
+          >
             <span className="dot" /> {shortAddress(address)}
+            {walletNetwork ? <span className="wallet-network"> · {walletNetwork}</span> : null}
           </button>
         ) : (
           <button className="btn btn-primary" onClick={connect} disabled={status === 'connecting'}>

@@ -1,5 +1,7 @@
 import { getActiveConfig, friendbotAccountUrl } from './config';
 import { fetchJson, type HttpErrorKind } from './http';
+import { NETWORKS } from './network';
+import { TxError } from './soroban/errors';
 
 export type XlmBalanceResult =
   | { status: 'success'; balance: string }
@@ -135,25 +137,140 @@ export interface WalletState {
   status: 'idle' | 'connecting' | 'connected' | 'unavailable' | 'error';
   address: string | null;
   message: string | null;
+  networkPassphrase?: string | null;
+}
+
+interface FreighterErrorLike {
+  code?: number | string;
+  message?: string;
+  ext?: string[];
+}
+
+function errorText(error: unknown): string | undefined {
+  if (typeof error === 'string') return error;
+  if (typeof error === 'object' && error !== null) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string') return message;
+  }
+  return undefined;
+}
+
+function isRejectedError(error: unknown): boolean {
+  const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+  if (code === 4001 || code === '4001') return true;
+  return /reject|declin|denied|cancel/i.test(errorText(error) ?? '');
+}
+
+function toWalletTxError(error: unknown, fallbackMessage: string, fallbackHint: string): TxError {
+  const details = errorText(error);
+  if (isRejectedError(error)) {
+    return new TxError('rejected', 'You declined the transaction in your wallet.', {
+      hint: 'Approve the request in your wallet if you want to continue.',
+      details,
+    });
+  }
+  return new TxError('failed', fallbackMessage, { hint: fallbackHint, details });
+}
+
+/** Resolves the connected wallet address (requires prior Freighter authorization). */
+export async function getWalletAddress(): Promise<string> {
+  const f = await import('@stellar/freighter-api');
+  const result = await f.getAddress();
+  if (result.error) {
+    throw toWalletTxError(
+      result.error as FreighterErrorLike,
+      'Freighter wallet is not connected.',
+      'Connect your wallet, then try again.',
+    );
+  }
+  if (!result.address) {
+    throw new TxError('failed', 'Freighter wallet is not connected.', {
+      hint: 'Connect your wallet, then try again.',
+    });
+  }
+  return result.address;
+}
+
+/** Returns the network passphrase the wallet is currently configured for. */
+export async function getWalletNetworkPassphrase(): Promise<string> {
+  const f = await import('@stellar/freighter-api');
+  const result = await f.getNetwork();
+  if (result.error) {
+    throw toWalletTxError(
+      result.error as FreighterErrorLike,
+      'Could not read the wallet network.',
+      'Open Freighter, unlock your wallet and try again.',
+    );
+  }
+  if (!result.networkPassphrase) {
+    throw new TxError('failed', 'Could not read the wallet network.', {
+      hint: 'Open Freighter, unlock your wallet and try again.',
+    });
+  }
+  return result.networkPassphrase;
+}
+
+/** Signs a transaction XDR with Freighter for the given network passphrase. */
+export async function signWithWallet(xdr: string, passphrase: string): Promise<string> {
+  const f = await import('@stellar/freighter-api');
+  const result = await f.signTransaction(xdr, { networkPassphrase: passphrase });
+  if (result.error) {
+    throw toWalletTxError(
+      result.error as FreighterErrorLike,
+      'The wallet could not sign the transaction.',
+      'Open Freighter, unlock your wallet and try again.',
+    );
+  }
+  if (!result.signedTxXdr) {
+    throw new TxError('failed', 'The wallet did not return a signed transaction.', {
+      hint: 'Open Freighter, unlock your wallet and try again.',
+    });
+  }
+  return result.signedTxXdr;
+}
+
+/** Human-readable network label for a passphrase, falling back to the passphrase itself. */
+export function walletNetworkLabel(passphrase: string | null | undefined): string | null {
+  if (!passphrase) return null;
+  return Object.values(NETWORKS).find((network) => network.passphrase === passphrase)?.label ?? passphrase;
 }
 
 /* Freighter is optional: any failure resolves to a readable fallback message. */
 export async function connectFreighter(): Promise<WalletState> {
   try {
     const f = await import('@stellar/freighter-api');
-    const connected = await f.isConnected();
-    if (!connected) {
+    const access = await f.requestAccess();
+    if (access.error) {
+      if (isRejectedError(access.error)) {
+        return { status: 'error', address: null, message: 'Wallet access was not granted.' };
+      }
+      const text = errorText(access.error) ?? '';
+      if (/not (installed|detected|found)|extension|not available/i.test(text)) {
+        return {
+          status: 'unavailable',
+          address: null,
+          message: 'Freighter extension not detected. Install it from freighter.app to connect.',
+        };
+      }
       return {
         status: 'unavailable',
         address: null,
-        message: 'Freighter extension not detected. Install it from freighter.app to connect.',
+        message: 'Wallet could not be reached. You can keep using the app in demo mode.',
       };
     }
-    const address = await f.getPublicKey();
-    if (!address) {
+    if (!access.address) {
       return { status: 'error', address: null, message: 'Wallet access was not granted.' };
     }
-    return { status: 'connected', address, message: null };
+    let networkPassphrase: string | null = null;
+    try {
+      const network = await f.getNetwork();
+      if (!network.error && network.networkPassphrase) {
+        networkPassphrase = network.networkPassphrase;
+      }
+    } catch {
+      networkPassphrase = null;
+    }
+    return { status: 'connected', address: access.address, message: null, networkPassphrase };
   } catch {
     return {
       status: 'unavailable',
