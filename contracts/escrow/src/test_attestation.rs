@@ -279,3 +279,103 @@ fn attestor_allowlist_is_idempotent() {
     assert_eq!(f.attestations().len(), 0);
     assert_eq!(f.commitment().status, EscrowStatus::Funded);
 }
+
+#[test]
+fn history_is_capped_at_max() {
+    let f = AttestationFixture::new();
+    f.env.mock_all_auths();
+    f.client().add_attestor(&f.attestor);
+
+    let total = MAX_ATTESTATIONS_STORED + 5;
+    for i in 0..total {
+        f.env
+            .ledger()
+            .with_mut(|ledger| ledger.timestamp = 1_000 + i as u64);
+        f.client().record_attestation(&f.id, &f.attestor, &(i % 101));
+    }
+
+    let stored = f.attestations();
+    assert_eq!(stored.len(), MAX_ATTESTATIONS_STORED);
+    // The oldest five records (timestamps 1000..=1004) were dropped.
+    assert_eq!(stored.get(0).unwrap().timestamp, 1_005);
+    assert_eq!(
+        stored.get(stored.len() - 1).unwrap().timestamp,
+        1_000 + (total as u64) - 1
+    );
+}
+
+#[test]
+fn count_tracks_lifetime_total() {
+    let f = AttestationFixture::new();
+    f.env.mock_all_auths();
+    f.client().add_attestor(&f.attestor);
+
+    assert_eq!(f.client().get_attestation_count(&f.id), 0);
+    assert_eq!(f.client().get_attestation_count(&999), 0);
+
+    for i in 1..=(MAX_ATTESTATIONS_STORED + 3) {
+        f.env
+            .ledger()
+            .with_mut(|ledger| ledger.timestamp = 1_000 + i as u64);
+        f.client().record_attestation(&f.id, &f.attestor, &80);
+    }
+
+    // Lifetime total counts records dropped from the ring buffer too.
+    assert_eq!(f.attestations().len(), MAX_ATTESTATIONS_STORED);
+    assert_eq!(
+        f.client().get_attestation_count(&f.id),
+        (MAX_ATTESTATIONS_STORED + 3) as u64
+    );
+}
+
+#[test]
+fn page_limit_is_capped() {
+    let f = AttestationFixture::new();
+    f.env.mock_all_auths();
+    f.client().add_attestor(&f.attestor);
+
+    for i in 1..=(MAX_ATTESTATIONS_STORED + 6) {
+        f.env
+            .ledger()
+            .with_mut(|ledger| ledger.timestamp = 1_000 + i as u64);
+        f.client().record_attestation(&f.id, &f.attestor, &(i % 101));
+    }
+
+    // Limit above the page cap is clamped, never returns more than the cap.
+    let capped = f.client().get_attestations_page(&f.id, &0, &1_000);
+    assert_eq!(capped.len(), MAX_ATTESTATIONS_PAGE_LIMIT);
+    assert_eq!(capped.len(), MAX_ATTESTATIONS_STORED);
+
+    // Pages are newest-first and offsets walk backwards through time.
+    let first = f.client().get_attestations_page(&f.id, &0, &3);
+    assert_eq!(first.len(), 3);
+    assert_eq!(
+        first.get(0).unwrap().timestamp,
+        1_000 + (MAX_ATTESTATIONS_STORED + 6) as u64
+    );
+    assert_eq!(
+        first.get(1).unwrap().timestamp,
+        1_000 + (MAX_ATTESTATIONS_STORED + 5) as u64
+    );
+    assert_eq!(
+        first.get(2).unwrap().timestamp,
+        1_000 + (MAX_ATTESTATIONS_STORED + 4) as u64
+    );
+
+    let second = f.client().get_attestations_page(&f.id, &3, &2);
+    assert_eq!(second.len(), 2);
+    assert_eq!(
+        second.get(0).unwrap().timestamp,
+        1_000 + (MAX_ATTESTATIONS_STORED + 3) as u64
+    );
+
+    // Out-of-range start and zero limit return empty pages.
+    assert_eq!(f.client().get_attestations_page(&f.id, &1_000, &10).len(), 0);
+    assert_eq!(f.client().get_attestations_page(&f.id, &0, &0).len(), 0);
+
+    // Legacy full getter remains bounded to stored records, oldest first.
+    let all = f.attestations();
+    assert_eq!(all.len(), MAX_ATTESTATIONS_STORED);
+    assert_eq!(all.get(0).unwrap().timestamp, 1_000 + 7);
+}
+
