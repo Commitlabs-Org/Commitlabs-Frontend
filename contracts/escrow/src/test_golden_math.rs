@@ -84,3 +84,54 @@ fn golden_penalty_vectors_match() {
         );
     }
 }
+
+#[test]
+fn golden_partial_refund_vectors_match() {
+    let vectors = vector_objects("partial_refund_vectors");
+    assert!(!vectors.is_empty(), "partial refund vectors must not be empty");
+
+    for (index, vector) in vectors.iter().enumerate() {
+        let principal: i128 = field(vector, "principal")
+            .parse()
+            .expect("valid principal");
+        let accrued_yield: i128 = field(vector, "accrued_yield")
+            .parse()
+            .expect("valid accrued yield");
+        let withdrawal: i128 = field(vector, "withdrawal")
+            .parse()
+            .expect("valid withdrawal");
+        let bps: u32 = field(vector, "bps").parse().expect("valid bps");
+        let within_grace = field(vector, "within_grace") == "true";
+        let expected_penalty: i128 = field(vector, "expected_penalty")
+            .parse()
+            .expect("valid expected penalty");
+        let expected_refund: i128 = field(vector, "expected_refund")
+            .parse()
+            .expect("valid expected refund");
+        let expected_remaining: i128 = field(vector, "expected_remaining")
+            .parse()
+            .expect("valid expected remaining");
+        let expected_remaining_yield: i128 = field(vector, "expected_remaining_yield")
+            .parse()
+            .expect("valid expected remaining yield");
+
+        let remaining = principal - withdrawal;
+        let (penalty, refund) = if within_grace {
+            (0, withdrawal)
+        } else {
+            EscrowContract::penalty_for(withdrawal, bps).expect("valid penalty")
+        };
+
+        assert_eq!(penalty, expected_penalty, "partial vector #{index}: {vector}");
+        assert_eq!(refund, expected_refund, "partial vector #{index}: {vector}");
+        assert_eq!(
+            remaining, expected_remaining,
+            "partial vector #{index}: {vector}"
+        );
+        assert_eq!(
+            EscrowContract::prorated_yield(accrued_yield, remaining, principal),
+            Ok(expected_remaining_yield),
+            "partial vector #{index}: {vector}"
+        );
+    }
+}

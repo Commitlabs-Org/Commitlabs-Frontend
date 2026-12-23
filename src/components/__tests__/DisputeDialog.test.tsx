@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { DisputeDialog } from '../DisputeDialog';
 import { openDispute } from '@/lib/soroban/escrow';
+import { DisputeCategory } from '@/lib/soroban/dispute';
 import type { Commitment } from '@/lib/commitments';
 
 vi.mock('@/components/WalletProvider', () => ({
@@ -57,10 +58,14 @@ describe('DisputeDialog', () => {
     expect((btn as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('calls openDispute with the reason and commits via onSuccess', async () => {
+  it('calls openDispute with the selected category and reason and commits via onSuccess', async () => {
     const user = userEvent.setup();
     const onSuccess = vi.fn();
     render(<DisputeDialog open commitment={commitment} onClose={vi.fn()} onSuccess={onSuccess} />);
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Category' }),
+      String(DisputeCategory.ValueMismatch),
+    );
     fireEvent.change(screen.getByRole('textbox', { name: 'Reason' }), {
       target: { value: 'the payout did not match' },
     });
@@ -69,6 +74,7 @@ describe('DisputeDialog', () => {
     expect(openDispute).toHaveBeenCalledWith({
       commitmentId: 'CMT-1',
       caller: expect.any(String),
+      category: DisputeCategory.ValueMismatch,
       reason: 'the payout did not match',
     });
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(commitment));

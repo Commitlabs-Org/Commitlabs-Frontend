@@ -15,10 +15,12 @@ contracts/
 |       |-- test_funding_window.rs # Funding-time maturity, expiry, and cancellation tests
 |       |-- test_penalty_math.rs   # Penalty rounding and minimum partial-withdrawal tests
 |       |-- test_golden_math.rs   # Shared Rust/TypeScript yield and penalty vectors
+|       |-- test_ttl.rs           # Instance and persistent storage TTL policy tests
 |       `-- test_yield_reserve.rs # Yield-pool reservation accounting tests
 `-- scripts/
-    |-- deploy-testnet.sh         # Build, deploy, initialize helper
-    `-- deploy-testnet.smoke.mjs  # Dry-run smoke validation
+    |-- deploy.sh                 # Network-aware build, deploy, initialize helper
+    |-- deploy-testnet.sh         # Thin wrapper calling deploy.sh --network testnet
+    `-- deploy.smoke.mjs          # Dry-run smoke test run via npm run test:scripts
 ```
 
 ## Testnet Deployment
@@ -69,7 +71,7 @@ Creation records the selected lock length in the existing `maturity - created_at
 
 | Entrypoint                                                                                                                        | Authorization          | State requirements and effects                                                                                                                                                                                                                                                |
 | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `initialize(admin, token, fee_recipient, safe_default_penalty_bps, balanced_default_penalty_bps, aggressive_default_penalty_bps)` | `admin` auth           | One-time setup. Stores admin, escrow token, fee recipient, default risk-profile penalties, `NextId`, and zero-second grace period.                                                                                                                                            |
+| `initialize(admin, token, fee_recipient, safe_default_penalty_bps, balanced_default_penalty_bps, aggressive_default_penalty_bps)` | `admin` auth           | One-time setup. Stores admin, escrow token, fee recipient, default risk-profile penalties, `NextId`, and zero-second grace period. Rejects the contract's own address as `fee_recipient` with `Unauthorized`.                                                                  |
 | `create_commitment(owner, asset, amount, risk, duration_days, penalty_bps, metadata)`                                             | `owner` auth           | Creates `Created` commitment after validating `amount`, `duration_days`, and `penalty_bps`; indexes it under the owner.                                                                                                                                                       |
 | `create_commitment_default` / `create_commitment_with_default`                                                                    | `owner` auth           | Same as `create_commitment`, but reads the default penalty for `risk`.                                                                                                                                                                                                        |
 | `fund_escrow(commitment_id)`                                                                                                      | Commitment owner auth  | Requires `Created` and funding within 7 days of creation; transfers `amount` from owner to contract, resets maturity to funding time plus the configured lock duration, checks the yield pool can cover `accrued_yield` and reserves it; moves to `Funded`.                                                                                 |
@@ -83,20 +85,20 @@ Creation records the selected lock length in the existing `maturity - created_at
 | `resolve_dispute(commitment_id, release_to_owner)`                                                                                | Admin auth             | Resolves `Disputed` or `Violated` commitments. If `release_to_owner` is true, pays owner; otherwise refunds/penalizes according to the dispute path. Consumes the reservation on a matured release, and releases it on any yield-forfeiting path. Clears any pending ownership transfer. |
 | `transfer_ownership(commitment_id, new_owner)`                                                                                    | Current owner auth     | Creates a pending ownership transfer offer expiring in 7 days. Requires `Funded`. The commitment remains owned by the current owner until `accept_ownership` is called. No-op if `new_owner` equals current owner. Rejects transfers to the contract's own address.                       |
 | `accept_ownership(commitment_id)`                                                                                                 | Proposed new owner auth| Accepts a pending ownership transfer. Requires `Funded`, valid offer, and ledger time before expiry. Updates `Commitment.owner`, moves the id between owner indexes, and clears the pending offer.                                                                                        |
-| `cancel_ownership_transfer(commitment_id)`                                                                                        | Current owner auth     | Cancels a pending ownership transfer offer for the commitment.                                                                                                                                                                                                                          |
+| `cancel_ownership_transfer(commitment_id)`                                                                                        | Current owner auth     | Cancels a pending ownership transfer offer for the commitment. Returns `NoPendingTransfer` if no offer exists.                                                                                                                                                                           |
 | `get_pending_owner(commitment_id)`                                                                                                | None                   | Returns the pending ownership transfer, if any, including the proposed owner address and expiry timestamp.                                                                                                                                                                               |
 | `record_attestation(commitment_id, attestor, score)`                                                                              | `attestor` auth        | Requires `Funded` and allowlisted attestor. Records score history. If `score < ViolationThreshold`, moves status to `Violated` and emits a violation event. Clears any pending ownership transfer. |
 | `add_attestor(attestor)`                                                                                                          | Admin auth             | Authorizes an attestor address to record compliance attestations. Idempotent. Emits `attestor_added`.                                                                         |
 | `remove_attestor(attestor)`                                                                                                       | Admin auth             | Revokes an attestor address from recording compliance attestations. Idempotent. Emits `attestor_removed`.                                                                     |
 | `deposit_yield_pool(amount)`                                                                                                      | Admin auth             | Transfers tokens from the stored admin into the contract yield pool for matured release payouts.                                                                                                                                                                               |
-| `withdraw_yield_pool(to, amount)`                                                                                                 | Admin auth             | Transfers only the available (unreserved) yield-pool surplus to `to`; reverts with `InsufficientYieldPool` above it. Emits `withdraw_yield_pool`.                                                                                                                              |
+| `withdraw_yield_pool(to, amount)`                                                                                                 | Admin auth             | Transfers only the available (unreserved) yield-pool surplus to `to`; reverts with `InsufficientYieldPool` above it. Rejects the contract's own address as `to` with `Unauthorized`. Emits `withdraw_yield_pool`.                                                              |
 | `set_grace_period(grace_period_seconds)`                                                                                          | Admin auth             | Sets the penalty-free grace period before maturity. Rejects values above `MAX_DURATION_DAYS * SECONDS_PER_DAY` with `InvalidGracePeriod`.                                                                                                                                      |
 | `set_admin(new_admin)` / `propose_admin(new_admin)`                                                                               | Admin auth             | Proposes a new admin address. The proposal must be accepted by the proposed address before the admin changes. `set_admin` is an alias for `propose_admin` for ABI compatibility. No-op if proposed admin equals current admin.                                                  |
 | `accept_admin()`                                                                                                                  | Pending admin auth     | Accepts a pending admin proposal. Moves pending admin to admin and clears the pending proposal.                                                                                                                                                                                |
 | `cancel_admin_proposal()`                                                                                                         | Admin auth             | Cancels a pending admin proposal.                                                                                                                                                                                                                                               |
 | `get_admin()`                                                                                                                     | None                   | Returns the current admin address.                                                                                                                                                                                                                                              |
 | `get_pending_admin()`                                                                                                             | None                   | Returns the pending admin address, if any.                                                                                                                                                                                                                                      |
-| `set_fee_recipient(new_fee_recipient)`, `set_violation_threshold(threshold)`, `upgrade(new_wasm_hash)`                           | Admin auth             | Updates fee recipient, violation threshold, or upgrades the contract WASM.                                                                                                                                                                                                      |
+| `set_fee_recipient(new_fee_recipient)`, `set_violation_threshold(threshold)`, `upgrade(new_wasm_hash)`                           | Admin auth             | Updates fee recipient, violation threshold, or upgrades the contract WASM. `set_fee_recipient` rejects the contract's own address with `Unauthorized`.                                                                                                                          |
 | `pause` / `unpause`                                                                                                               | Admin auth             | Toggles emergency pause flag. Halts all user-initiated state changes and capital outflows while preserving admin incident recovery paths (resolve_dispute, set_admin, upgrade, unpause). |
 | Read methods                                                                                                                      | None                   | `get_commitment`, `get_user_commitments`, `get_user_commitment_ids`, `get_user_commitment_ids_page`, `get_owner_commitments`, `get_attestations`, `get_dispute`, `get_default_penalty`, `get_yield_pool_balance`, `get_yield_pool_status`, `get_grace_period`, `get_violation_threshold`, `is_paused`, `is_attestor`. |
 
@@ -283,7 +285,9 @@ verify both consumers.
 
 ## Deployment Flow
 
-`contracts/scripts/deploy-testnet.sh` builds from `contracts/Cargo.toml`, deploys the WASM to Stellar testnet, invokes `initialize`, and upserts the deployed id into the configured frontend env file.
+`contracts/scripts/deploy.sh --network <testnet|futurenet|mainnet>` builds from `contracts/Cargo.toml`, deploys the WASM to the selected Stellar network, invokes `initialize`, upserts `NEXT_PUBLIC_ESCROW_CONTRACT_ID` and `NEXT_PUBLIC_ESCROW_TOKEN_ID` into the configured frontend env file, and writes `deployments/<network>.json` in the `NetworkDeployment` shape expected by `src/lib/deployments.ts`. Requires `node` on `PATH` for JSON updates.
+
+`contracts/scripts/deploy-testnet.sh` is kept as a thin wrapper that calls `deploy.sh --network testnet`. Mainnet is refused unless `ALLOW_MAINNET=1` is set.
 
 Required environment variables:
 
@@ -297,7 +301,7 @@ Required environment variables:
 | `COMMITLABS_BALANCED_DEFAULT_PENALTY_BPS`   | Default early-exit penalty (0-10000 bps) for `RiskProfile::Balanced`, passed to `initialize`.   |
 | `COMMITLABS_AGGRESSIVE_DEFAULT_PENALTY_BPS` | Default early-exit penalty (0-10000 bps) for `RiskProfile::Aggressive`, passed to `initialize`. |
 
-Optional overrides include `STELLAR_RPC_URL`, `STELLAR_NETWORK_PASSPHRASE`, `COMMITLABS_ENV_FILE`, `COMMITLABS_CONTRACT_MANIFEST`, `COMMITLABS_CONTRACT_PACKAGE`, `COMMITLABS_WASM_PATH`, `COMMITLABS_CONTRACT_ALIAS`, and `DRY_RUN`.
+Optional overrides include `COMMITLABS_NETWORK`, `COMMITLABS_DEPLOYMENTS_DIR`, `COMMITLABS_DEPLOY_TX`, `STELLAR_RPC_URL`, `STELLAR_NETWORK_PASSPHRASE`, `COMMITLABS_ENV_FILE`, `COMMITLABS_CONTRACT_MANIFEST`, `COMMITLABS_CONTRACT_PACKAGE`, `COMMITLABS_WASM_PATH`, `COMMITLABS_CONTRACT_ALIAS`, `ALLOW_MAINNET`, and `DRY_RUN`.
 
 Dry run:
 
@@ -310,7 +314,7 @@ COMMITLABS_FEE_RECIPIENT_ADDRESS=G... \
 COMMITLABS_SAFE_DEFAULT_PENALTY_BPS=200 \
 COMMITLABS_BALANCED_DEFAULT_PENALTY_BPS=300 \
 COMMITLABS_AGGRESSIVE_DEFAULT_PENALTY_BPS=500 \
-./contracts/scripts/deploy-testnet.sh
+./contracts/scripts/deploy.sh --network futurenet
 ```
 
 Real testnet deploy:
@@ -323,7 +327,7 @@ COMMITLABS_FEE_RECIPIENT_ADDRESS=G... \
 COMMITLABS_SAFE_DEFAULT_PENALTY_BPS=200 \
 COMMITLABS_BALANCED_DEFAULT_PENALTY_BPS=300 \
 COMMITLABS_AGGRESSIVE_DEFAULT_PENALTY_BPS=500 \
-./contracts/scripts/deploy-testnet.sh
+./contracts/scripts/deploy.sh --network testnet
 ```
 
 Security notes:
@@ -331,6 +335,18 @@ Security notes:
 - Keep secrets out of scripts and source control.
 - Export signer secrets only in the active shell session.
 - Review generated env changes before committing.
+
+## Storage and TTL
+
+Soroban archives storage entries whose time-to-live expires, so the escrow contract applies one centralized TTL policy in `escrow/src/lib.rs`:
+
+- **Instance storage** is extended by `bump_instance(env)`, called at the top of every state-changing entrypoint after `require_init` (and at the end of `initialize`). The extension uses the named `INSTANCE_TTL_THRESHOLD` and `INSTANCE_TTL_EXTEND` constants, clamped to the ledger's `max_ttl`, so admin, token, pause flag, pool balances, and `NextId` cannot be archived out from under active calls.
+- **Commitments and owner indexes** are bumped to their maturity plus `TTL_MATURITY_BUFFER_LEDGERS` whenever written. State-changing reads of a commitment also refresh its TTL.
+- **Dispute records and attestation histories** (`DataKey::Dispute(id)` and `DataKey::Attestations(id)`) are bumped on write to at least the commitment's maturity plus `TTL_MATURITY_BUFFER_LEDGERS`, so an attested or disputed record outlives the commitment it belongs to and remains available for admin resolution.
+- **Attestor allowlist entries** (`DataKey::Attestor(addr)`) are extended to the ledger maximum TTL when added, and re-bumped by `record_attestation` when the entry is read for authorization.
+- **Pending ownership transfers** (`DataKey::PendingOwner(id)`) are extended to the transfer expiry plus the maturity buffer when the offer is created.
+
+`ESTIMATED_LEDGER_SECONDS` (5s) converts maturity and expiry seconds into ledger counts for `extend_ttl`. The TTL tests in `escrow/src/test_ttl.rs` advance the ledger past the default TTL and verify that instance storage, commitment disputes, attestations, and attestor allowlist entries remain readable.
 
 ## Build and Test
 
@@ -345,5 +361,5 @@ stellar contract build
 For deploy-script smoke coverage from the repository root:
 
 ```bash
-npm run test:contracts:deploy
+npm run test:scripts
 ```

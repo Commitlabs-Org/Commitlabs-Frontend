@@ -1,5 +1,6 @@
 import { invokeContract, prepareInvocation, simulateRead, submitPrepared, type PreparedInvocation } from './tx';
 import { Address, nativeToScVal, scValToNative, StrKey, xdr } from '@stellar/stellar-sdk';
+import { getCommitment, simulateEscrowRead, type ReadOptions } from './read';
 import { TxError } from './errors';
 import {
   DisputeCategory,
@@ -24,6 +25,7 @@ export const ESCROW_METHOD_LABELS: Record<string, string> = {
   refund_partial: 'Partial early exit refund',
   early_exit_commitment: 'Early exit commitment',
   dispute: 'Report a problem (open dispute)',
+  dispute_with_category: 'Report a problem (open dispute)',
   resolve_dispute: 'Resolve dispute',
   cancel_commitment: 'Cancel commitment',
   record_attestation: 'Record compliance attestation',
@@ -43,6 +45,7 @@ export function getMethodLabel(method: string): string {
 export interface OpenDisputeParams {
   commitmentId: string;
   caller: string;
+  category?: DisputeCategory;
   reason: string;
 }
 
@@ -107,6 +110,15 @@ export interface RefundPartialResult {
 
 export interface PendingTransferRecord {
   to: string;
+  expiresAt: Date;
+  rawExpiresAt: bigint;
+}
+
+export interface IncomingTransferOffer {
+  id: string;
+  amount: string;
+  asset: string;
+  owner: string;
   expiresAt: Date;
   rawExpiresAt: bigint;
 }
@@ -210,7 +222,7 @@ function normalizeCategory(value: unknown): DisputeCategory {
     : DisputeCategory.Other;
 }
 
-function validateDisputeInput({ commitmentId, caller, reason }: OpenDisputeParams) {
+function validateDisputeInput({ commitmentId, caller, category, reason }: OpenDisputeParams) {
   const trimmed = (reason ?? '').trim();
   if (!trimmed) {
     throw new TxError('failed', 'Please describe the problem you want to report.');
@@ -226,34 +238,82 @@ function validateDisputeInput({ commitmentId, caller, reason }: OpenDisputeParam
     });
   }
 
+  const resolvedCategory = normalizeCategory(category ?? DisputeCategory.Other);
   const callerArg = /^[GC][A-Z2-7]{55}$/.test(caller)
     ? nativeToScVal(Address.fromString(caller))
     : nativeToScVal(caller);
 
   return {
-    method: 'dispute',
-    args: [nativeToScVal(BigInt(id)), callerArg, nativeToScVal(trimmed)],
+    method: 'dispute_with_category',
+    args: [
+      nativeToScVal(BigInt(id)),
+      callerArg,
+      nativeToScVal(resolvedCategory, { type: 'u32' }),
+      nativeToScVal(trimmed),
+    ],
+    legacyArgs: [nativeToScVal(BigInt(id)), callerArg, nativeToScVal(trimmed)],
     source: caller,
     signer: caller,
   };
 }
 
+function isMissingMethodError(error: unknown): boolean {
+  const parts: string[] = [];
+  if (error instanceof TxError) {
+    if (error.code !== undefined) return false;
+    parts.push(error.message);
+    if (error.details) parts.push(error.details);
+  } else if (error instanceof Error) {
+    parts.push(error.message);
+  } else if (typeof error === 'string') {
+    parts.push(error);
+  }
+  const text = parts.join('\n');
+  return /(?:missing|unknown|unrecognized|not found|no such).*(?:function|method|symbol|dispute_with_category)|(?:function|method|dispute_with_category).*(?:missing|unknown|not found|does not exist)|Error\s*\(\s*WasmVm\s*,\s*(?:MissingValue|InvalidAction)\s*\)|MissingValue/i.test(
+    text,
+  );
+}
+
 /**
- * Prepares and simulates `dispute(commitment_id, caller, reason)` without
- * prompting the wallet to sign.
+ * Prepares and simulates `dispute_with_category(commitment_id, caller, category, reason)`
+ * without prompting the wallet to sign. Falls back to legacy `dispute` if the
+ * deployed contract does not expose `dispute_with_category`.
  */
 export async function prepareDispute(params: OpenDisputeParams): Promise<PreparedInvocation> {
-  const invocation = validateDisputeInput(params);
-  return prepareInvocation(invocation);
+  const { legacyArgs, ...invocation } = validateDisputeInput(params);
+  try {
+    return await prepareInvocation(invocation);
+  } catch (err) {
+    if (isMissingMethodError(err)) {
+      return prepareInvocation({
+        method: 'dispute',
+        args: legacyArgs,
+        source: invocation.source,
+        signer: invocation.signer,
+      });
+    }
+    throw err;
+  }
 }
 
 /** Flag a funded commitment as disputed, freezing release and refund until the
- * operator resolves it. Submits `dispute(commitment_id, caller, reason)` via
- * Freighter. The reason is client-side bounded because the contract accepts an
- * unbounded string. */
+ * operator resolves it. Submits `dispute_with_category(commitment_id, caller, category, reason)`
+ * via Freighter, falling back to `dispute` on older contract deployments. */
 export async function openDispute(params: OpenDisputeParams): Promise<OpenDisputeResult> {
-  const invocation = validateDisputeInput(params);
-  return invokeContract(invocation);
+  const { legacyArgs, ...invocation } = validateDisputeInput(params);
+  try {
+    return await invokeContract(invocation);
+  } catch (err) {
+    if (isMissingMethodError(err)) {
+      return invokeContract({
+        method: 'dispute',
+        args: legacyArgs,
+        source: invocation.source,
+        signer: invocation.signer,
+      });
+    }
+    throw err;
+  }
 }
 
 /** Read the dispute record for a commitment, if one exists. Returns null when
@@ -727,4 +787,77 @@ export async function cancelTransfer({
     source: caller,
     signer: caller,
   });
+}
+
+const INCOMING_TRANSFER_PAGE_LIMIT = 100;
+
+/**
+ * List all active (non-expired) incoming ownership transfer offers addressed to
+ * `recipient`, paging through `get_incoming_transfers` like `listOwnerCommitmentIds`.
+ */
+export async function listIncomingTransfers(
+  recipient: string,
+  options?: ReadOptions,
+): Promise<IncomingTransferOffer[]> {
+  if (!recipient || !StrKey.isValidEd25519PublicKey(recipient)) {
+    return [];
+  }
+
+  const ids: string[] = [];
+  let start = 0;
+
+  while (true) {
+    const raw = await simulateEscrowRead(
+      'get_incoming_transfers',
+      [
+        new Address(recipient).toScVal(),
+        nativeToScVal(start, { type: 'u32' }),
+        nativeToScVal(INCOMING_TRANSFER_PAGE_LIMIT, { type: 'u32' }),
+      ],
+      options,
+    );
+    if (!Array.isArray(raw)) {
+      throw new TypeError('Expected a page of incoming transfer IDs from Soroban.');
+    }
+
+    const page = raw.map((value) => {
+      const id = BigInt(value as string | number | bigint);
+      if (id < 0n) throw new TypeError('Incoming transfer commitment IDs cannot be negative.');
+      return id.toString();
+    });
+    if (page.length === 0) break;
+
+    ids.push(...page);
+    start += page.length;
+    if (page.length < INCOMING_TRANSFER_PAGE_LIMIT) break;
+  }
+
+  if (ids.length === 0) return [];
+
+  const now = Date.now();
+  const offers = await Promise.all(
+    ids.map(async (id): Promise<IncomingTransferOffer | null> => {
+      try {
+        const [commitment, pending] = await Promise.all([
+          getCommitment(id, options),
+          getPendingOwner(id, recipient),
+        ]);
+        if (!pending || pending.expiresAt.getTime() <= now) {
+          return null;
+        }
+        return {
+          id,
+          amount: commitment.amount.toString(),
+          asset: 'XLM',
+          owner: commitment.owner,
+          expiresAt: pending.expiresAt,
+          rawExpiresAt: pending.rawExpiresAt,
+        };
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  return offers.filter((offer): offer is IncomingTransferOffer => offer !== null);
 }

@@ -99,7 +99,11 @@ export const Errors = {
   /**
    * Partial withdrawal amount or remaining principal is below minimum threshold.
    */
-  22: {message:"BelowMinimum"}
+  22: {message:"BelowMinimum"},
+  /**
+   * Dispute reason exceeds `MAX_DISPUTE_REASON_BYTES`.
+   */
+  23: {message:"ReasonTooLong"}
 }
 
 /**
@@ -313,6 +317,13 @@ export interface Client {
   dispute: ({commitment_id, caller, reason}: {commitment_id: u64, caller: string, reason: string}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
 
   /**
+   * Construct and simulate a dispute_with_category transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Flag a funded commitment as disputed with an explicit `DisputeReason`
+   * category, freezing release/refund until an admin resolves it.
+   */
+  dispute_with_category: ({commitment_id, caller, category, reason}: {commitment_id: u64, caller: string, category: DisputeReason, reason: string}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
+
+  /**
    * Construct and simulate a release transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    * Release the escrowed funds back to the owner once the commitment has matured.
    */
@@ -512,6 +523,13 @@ export interface Client {
    * Get the pending ownership transfer for a commitment, if any.
    */
   get_pending_owner: ({commitment_id}: {commitment_id: u64}, options?: MethodOptions) => Promise<AssembledTransaction<Option<PendingTransfer>>>
+
+  /**
+   * Construct and simulate a get_incoming_transfers transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Return a paginated list of non-expired commitment ids with pending ownership
+   * transfers addressed to `recipient`.
+   */
+  get_incoming_transfers: ({recipient, start, limit}: {recipient: string, start: u32, limit: u32}, options?: MethodOptions) => Promise<AssembledTransaction<Array<u64>>>
 
   /**
    * Construct and simulate a set_fee_recipient transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -774,6 +792,7 @@ export class Client extends ContractClient {
     pause: this.txFromJSON<Result<void>>,
         refund: this.txFromJSON<Result<i128>>,
         dispute: this.txFromJSON<Result<void>>,
+        dispute_with_category: this.txFromJSON<Result<void>>,
         release: this.txFromJSON<Result<i128>>,
         unpause: this.txFromJSON<Result<void>>,
         upgrade: this.txFromJSON<Result<void>>,
@@ -799,6 +818,7 @@ export class Client extends ContractClient {
         create_commitment: this.txFromJSON<Result<u64>>,
         get_pending_admin: this.txFromJSON<Option<string>>,
         get_pending_owner: this.txFromJSON<Option<PendingTransfer>>,
+        get_incoming_transfers: this.txFromJSON<Array<u64>>,
         set_fee_recipient: this.txFromJSON<Result<void>>,
         settle_commitment: this.txFromJSON<Result<SettlementResult>>,
         deposit_yield_pool: this.txFromJSON<Result<void>>,

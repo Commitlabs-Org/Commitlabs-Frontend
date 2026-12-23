@@ -3,17 +3,20 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { NetworkProvider } from '@/components/NetworkProvider';
 import { WalletProvider } from '@/components/WalletProvider';
+import { LocaleProvider } from '@/lib/i18n';
 import { LIVE_URL, REPO_URL, config } from '@/lib/config';
 import { axe } from '@/test/axe';
 import { Footer } from '../Footer';
 
 function renderFooter() {
   return render(
-    <WalletProvider>
-      <NetworkProvider>
-        <Footer />
-      </NetworkProvider>
-    </WalletProvider>,
+    <LocaleProvider>
+      <WalletProvider>
+        <NetworkProvider>
+          <Footer />
+        </NetworkProvider>
+      </WalletProvider>
+    </LocaleProvider>,
   );
 }
 
