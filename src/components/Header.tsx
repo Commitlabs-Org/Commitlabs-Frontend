@@ -11,6 +11,8 @@ import { NotificationBell } from './NotificationBell';
 import { useT } from '@/lib/i18n/useT';
 import { useLocale } from '@/lib/i18n/LocaleProvider';
 import { SUPPORTED_LOCALES } from '@/lib/i18n/locale';
+import { explorerTx } from '@/lib/config';
+import { useTrackedTransactions } from './TxTrackerProvider';
 
 export function Header() {
   const t = useT();
@@ -18,6 +20,7 @@ export function Header() {
   const path = usePathname();
   const { status, address, networkPassphrase, connect, disconnect } = useWallet();
   const { network, setNetwork } = useNetwork();
+  const pendingTransactions = useTrackedTransactions().filter((tx) => tx.network === network);
   const walletNetwork = networkPassphrase
     ? (Object.values(NETWORKS).find((n) => n.passphrase === networkPassphrase)?.label ??
       networkPassphrase)
@@ -81,6 +84,23 @@ export function Header() {
           ))}
         </select>
         <NotificationBell />
+        {pendingTransactions.length > 0 ? (
+          <details className="tx-tracker">
+            <summary className="btn btn-ghost" aria-label={`${pendingTransactions.length} pending transactions`}>
+              Pending <span className="tx-tracker-count">{pendingTransactions.length}</span>
+            </summary>
+            <ul className="tx-tracker-list" aria-label="Pending transactions">
+              {pendingTransactions.map((tx) => (
+                <li key={tx.hash}>
+                  <a href={explorerTx(tx.hash)} target="_blank" rel="noreferrer">
+                    {tx.method}
+                    {tx.commitmentId ? ` · Commitment #${tx.commitmentId}` : ''}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
         <ThemeToggle />
         {status === 'connected' && address ? (
           <button className="btn btn-ghost" onClick={disconnect} title={t('header.wallet.disconnect.title')}>

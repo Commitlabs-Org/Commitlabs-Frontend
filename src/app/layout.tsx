@@ -12,6 +12,7 @@ import { WalletNotice } from '@/components/WalletNotice';
 import { PausedBanner } from '@/components/PausedBanner';
 import { ThemeBootstrap } from '@/components/ThemeBootstrap';
 import { LocaleProvider } from '@/lib/i18n';
+import { TxTrackerProvider } from '@/components/TxTrackerProvider';
 
 export const metadata: Metadata = {
   title: 'CommitLabs - Liquidity as a Commitment',
@@ -39,22 +40,24 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           Skip to main content
         </a>
         <NetworkProvider>
-          <LocaleProvider>
-          <WalletProvider>
-            <ProtocolStatusProvider>
-              <NotificationProvider>
-                <Header />
-                <NetworkNotice />
-                <PausedBanner />
-                <WalletNotice />
-                <main id="main-content" tabIndex={-1}>
-                  {children}
-                </main>
-                <Footer />
-              </NotificationProvider>
-            </ProtocolStatusProvider>
-          </WalletProvider>
-          </LocaleProvider>
+          <TxTrackerProvider>
+            <LocaleProvider>
+              <WalletProvider>
+                <ProtocolStatusProvider>
+                  <NotificationProvider>
+                    <Header />
+                    <NetworkNotice />
+                    <PausedBanner />
+                    <WalletNotice />
+                    <main id="main-content" tabIndex={-1}>
+                      {children}
+                    </main>
+                    <Footer />
+                  </NotificationProvider>
+                </ProtocolStatusProvider>
+              </WalletProvider>
+            </LocaleProvider>
+          </TxTrackerProvider>
         </NetworkProvider>
       </body>
     </html>

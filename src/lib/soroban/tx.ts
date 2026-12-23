@@ -13,6 +13,7 @@ import { getActiveConfig } from '@/lib/config';
 import { STELLAR_DECIMALS } from '@/lib/amount';
 import { getWalletAddress, getWalletNetworkPassphrase, signWithWallet, walletNetworkLabel } from '@/lib/wallet';
 import { TxError, toTxError } from '@/lib/soroban/errors';
+import { markSettled, trackSubmitted } from '@/lib/soroban/tracker';
 
 const TX_TIMEOUT_SECONDS = 300;
 const POLL_ATTEMPTS = 60;
@@ -200,7 +201,10 @@ export async function prepareInvocation({
 }
 
 export async function submitPrepared(
-  prepared: Pick<PreparedInvocation, 'txXdr'> | { tx: { toXDR: () => string } } | string,
+  prepared:
+    | (Pick<PreparedInvocation, 'txXdr'> & Partial<Pick<PreparedInvocation, 'method' | 'args'>>)
+    | { tx: { toXDR: () => string }; method?: string; args?: unknown[] }
+    | string,
 ): Promise<InvokeResult> {
   const config = getActiveConfig();
   const xdrString =
@@ -218,10 +222,34 @@ export async function submitPrepared(
     throw toTxError(sent);
   }
 
+  const method =
+    typeof prepared !== 'string' && 'method' in prepared && typeof prepared.method === 'string'
+      ? prepared.method
+      : 'unknown';
+  const args = typeof prepared !== 'string' && 'args' in prepared ? prepared.args : undefined;
+  const idArgument =
+    method !== 'create_commitment' &&
+    method !== 'unknown' &&
+    (method.includes('commitment') ||
+      method === 'fund_escrow' ||
+      method === 'refund_partial' ||
+      method === 'dispute' ||
+      method === 'dispute_with_category' ||
+      method === 'release')
+      ? args?.[0]
+      : undefined;
+  const commitmentId =
+    typeof idArgument === 'string' || typeof idArgument === 'bigint' || typeof idArgument === 'number'
+      ? String(idArgument)
+      : null;
+
+  trackSubmitted({ hash: sent.hash, method, commitmentId, network: config.network });
   const result = await rpcServer().pollTransaction(sent.hash, { attempts: POLL_ATTEMPTS });
   if (result.status === 'FAILED') {
+    const error = `Transaction ${sent.hash} failed on chain.`;
+    markSettled(sent.hash, 'FAILED', error);
     throw toTxError({
-      message: `Transaction ${sent.hash} failed on chain.`,
+      message: error,
       transactionHash: sent.hash,
       resultXdr: result.resultXdr,
     });
@@ -232,6 +260,7 @@ export async function submitPrepared(
     });
   }
 
+  markSettled(sent.hash, 'SUCCESS');
   return {
     transactionHash: sent.hash,
     returnValue: result.returnValue,
