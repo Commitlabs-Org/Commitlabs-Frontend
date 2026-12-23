@@ -3,7 +3,6 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import CommitmentDetailPage from '../page';
-import { Keypair } from '@stellar/stellar-sdk';
 import * as readModule from '@/lib/soroban/read';
 import * as escrowModule from '@/lib/soroban/escrow';
 import { formatRelativeTime, formatAbsoluteTime } from '@/lib/soroban/read';
@@ -298,9 +297,9 @@ describe('CommitmentDetailPage Component', () => {
   });
 
   describe('Ownership Transfer Panel', () => {
-    const validOwner = Keypair.random().publicKey();
-    const validRecipient = Keypair.random().publicKey();
-    const validStranger = Keypair.random().publicKey();
+    const validOwner = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
+    const validRecipient = 'GDUTHCF37UX32EMANXIL2WOOVEDP47GHBOENQWQV4PXDZE4LPMCZD56';
+    const validStranger = 'GCXLZWZWKCZJRGNVNJZ5FKXKPVTSMQ3A4F4F3GKMTCJYF5D2HKXVTFYX';
 
     const fundedCommitment: readModule.OnChainCommitment = {
       id: '100',

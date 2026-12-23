@@ -8,12 +8,10 @@ import * as adminModule from '@/lib/soroban/admin';
 import * as walletHook from '@/components/WalletProvider';
 import * as statusHook from '@/components/ProtocolStatusProvider';
 
-import { Keypair } from '@stellar/stellar-sdk';
-
-const ADMIN_ADDRESS = Keypair.random().publicKey();
-const NON_ADMIN_ADDRESS = Keypair.random().publicKey();
-const PENDING_ADMIN_ADDRESS = Keypair.random().publicKey();
-const VALID_FEE_RECIPIENT = Keypair.random().publicKey();
+const ADMIN_ADDRESS = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
+const NON_ADMIN_ADDRESS = 'GDUTHCF37UX32EMANXIL2WOOVEDP47GHBOENQWQV4PXDZE4LPMCZD56';
+const PENDING_ADMIN_ADDRESS = 'GCXLZWZWKCZJRGNVNJZ5FKXKPVTSMQ3A4F4F3GKMTCJYF5D2HKXVTFYX';
+const VALID_FEE_RECIPIENT = 'GBOVKZBEM2CT3QQ2ASI3MC2ASV4O6XVBR4FWONQOO55HSKNQMY4X6VY';
 
 const mockRefreshProtocolStatus = vi.fn().mockResolvedValue(undefined);
 
