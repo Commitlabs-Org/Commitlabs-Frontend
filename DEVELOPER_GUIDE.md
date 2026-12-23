@@ -4,7 +4,7 @@ This guide covers local development setup, repository layout, testing convention
 
 ## Prerequisites
 
-- **Node.js**: `>=20` (see `engines.node` in [`package.json`](./package.json))
+- **Node.js**: `>=20 <21` (see `engines.node` in [`package.json`](./package.json) and [Node 20 and Stellar SDK Pin](#node-20-and-stellar-sdk-pin))
 - **npm**: bundled with Node.js 20+
 - **Rust & Stellar CLI** *(only required when modifying contracts or regenerating bindings)*:
   - Rust `stable` toolchain with `wasm32-unknown-unknown` and `wasm32v1-none` targets
@@ -97,9 +97,24 @@ This runs [`scripts/gen-escrow-bindings.sh`](./scripts/gen-escrow-bindings.sh), 
 
 1. Builds the Soroban WASM contract in `contracts/` via `stellar contract build`.
 2. Locates `commitlabs_escrow.wasm` under `contracts/target/`.
-3. Runs `stellar contract bindings typescript --wasm <wasm> --output-dir packages/escrow-client --overwrite`.
+3. Backs up the hand-maintained [`packages/escrow-client/package.json`](./packages/escrow-client/package.json) to a temporary file.
+4. Runs `stellar contract bindings typescript --wasm <wasm> --output-dir packages/escrow-client --overwrite`, which also rewrites `package.json` with the generator's own `@stellar/stellar-sdk` range.
+5. Restores the backed-up `package.json`, so only the regenerated sources are taken.
 
 Commit the updated files in `packages/escrow-client/` alongside your contract changes. CI ([`.github/workflows/contracts.yml`](./.github/workflows/contracts.yml)) verifies that `packages/escrow-client/` has no ABI drift (`git diff --exit-code packages/escrow-client`) and that `npm run typecheck` passes.
+
+### Node 20 and Stellar SDK Pin
+
+Stellar CLI 27 writes `@stellar/stellar-sdk` `^16` into the generated `package.json`, and that version needs Node >= 22. This repo pins Node 20 and `@stellar/stellar-sdk` `^15.1.0`, which is why the script keeps the existing `package.json`. The pin is declared in:
+
+| File | Declares |
+| --- | --- |
+| [`.nvmrc`](./.nvmrc) | Node `20` (used by `nvm use`) |
+| [`package.json`](./package.json) | `engines.node` `>=20 <21` and `@stellar/stellar-sdk` `^15.1.0` |
+| [`packages/escrow-client/package.json`](./packages/escrow-client/package.json) | `@stellar/stellar-sdk` `^15.1.0` |
+| [`.npmrc`](./.npmrc) | `engine-strict=true`, which turns an unsupported Node version into an install error |
+
+Keep the SDK range identical in both `package.json` files. After changing dependencies in either one, resync `package-lock.json` under Node 20 with `npm install --package-lock-only` and commit it.
 
 ## Troubleshooting
 
@@ -110,6 +125,17 @@ Commit the updated files in `packages/escrow-client/` alongside your contract ch
   ```bash
   rustup target add wasm32-unknown-unknown wasm32v1-none
   ```
+- **`npm ci` fails with `EBADENGINE`**:
+  First check that `node -v` reports Node 20 (`nvm use`). If it does, `package-lock.json` has probably locked a package that needs a newer Node, such as `@stellar/stellar-sdk` 16. Make sure both `package.json` files declare `^15.1.0`, then restore the last good lockfile (from `origin/master` or your upstream remote), resync it under Node 20, and commit it:
+  ```bash
+  nvm use
+  git checkout origin/master -- package-lock.json
+  npm install --package-lock-only
+  npm ci
+  ```
+  Do not skip the restore: `npm install --package-lock-only` alone keeps the incompatible locked version and fails with the same `EBADENGINE`.
+- **CI reports ABI drift on `packages/escrow-client/package.json`**:
+  The generator's output was committed unfiltered, or the script's restore step was bypassed. Restore the pinned file with `git checkout origin/master -- packages/escrow-client/package.json` (or your upstream remote), then regenerate with `npm run bindings` instead of calling `stellar contract bindings typescript` directly. The script restores whichever `package.json` is committed, so a committed `^16` range can also surface as an `npm ci` failure instead of drift.
 - **`npm run build` fails in `prebuild` (`validate-env.mjs`)**:
   Check your `.env.local` values: `NEXT_PUBLIC_STELLAR_NETWORK` must be `testnet`, `futurenet`, or `mainnet`; custom Horizon/RPC URLs must use `https:`; and `NEXT_PUBLIC_ESCROW_CONTRACT_ID` (if set) must be a 56-character address starting with `C`.
 - **`npm run size` fails after adding an import**:

@@ -11,16 +11,42 @@ import {
   isLedgerOutOfRangeError,
   MAX_EVENTS_IN_MEMORY,
 } from '@/lib/soroban/events';
+import { describeEvent } from '@/lib/soroban/event-payloads';
 import { POLL_INTERVAL_MS } from './constants';
 
 const EVENT_KINDS = [
   { value: 'all', label: 'All events' },
   { value: 'create_commitment', label: 'Created' },
   { value: 'fund', label: 'Funded' },
+  { value: 'fund_escrow', label: 'Escrow funded' },
   { value: 'release', label: 'Released' },
   { value: 'refund', label: 'Refunded' },
+  { value: 'refund_partial', label: 'Partial exit' },
   { value: 'dispute', label: 'Disputed' },
   { value: 'resolve', label: 'Resolved' },
+  { value: 'resolve_dispute', label: 'Dispute resolved' },
+  { value: 'cancel_commitment', label: 'Cancelled' },
+  { value: 'commitment_violated', label: 'Violated' },
+  { value: 'record_attestation', label: 'Attestation recorded' },
+  { value: 'ownership_transfer_offered', label: 'Ownership offered' },
+  { value: 'ownership_accepted', label: 'Ownership accepted' },
+  { value: 'ownership_transfer_cancelled', label: 'Ownership cancelled' },
+];
+
+const ADMIN_EVENT_KINDS = [
+  { value: 'pause', label: 'Paused' },
+  { value: 'unpause', label: 'Unpaused' },
+  { value: 'deposit_yield_pool', label: 'Yield pool deposit' },
+  { value: 'withdraw_yield_pool', label: 'Yield pool withdrawal' },
+  { value: 'set_grace_period', label: 'Grace period updated' },
+  { value: 'set_violation_threshold', label: 'Violation threshold updated' },
+  { value: 'attestor_added', label: 'Attestor added' },
+  { value: 'attestor_removed', label: 'Attestor removed' },
+  { value: 'set_fee_recipient', label: 'Fee recipient updated' },
+  { value: 'upgrade', label: 'Contract upgraded' },
+  { value: 'admin_proposed', label: 'Admin proposed' },
+  { value: 'admin_accepted', label: 'Admin accepted' },
+  { value: 'admin_proposal_cancelled', label: 'Admin proposal cancelled' },
 ];
 
 const PAGE_LIMIT = 30;
@@ -278,6 +304,13 @@ export default function ActivityPage() {
                   {k.label}
                 </option>
               ))}
+              <optgroup label="Admin">
+                {ADMIN_EVENT_KINDS.map((k) => (
+                  <option key={k.value} value={k.value}>
+                    {k.label}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </label>
 
@@ -339,6 +372,9 @@ export default function ActivityPage() {
                   <tr key={ev.id}>
                     <td>
                       <span className={`badge badge-${ev.kind}`}>{ev.kind}</span>
+                      {ev.payload && ev.payload.kind !== 'unknown' && (
+                        <div className="small muted mt">{describeEvent(ev)}</div>
+                      )}
                     </td>
                     <td>{ev.commitmentId ?? '—'}</td>
                     <td>

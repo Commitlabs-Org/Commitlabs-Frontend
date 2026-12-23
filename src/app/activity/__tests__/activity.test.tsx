@@ -18,6 +18,7 @@ describe('ActivityPage Component', () => {
       commitmentId: '101',
       owner: 'GABCD1234567890ABCDEFGHIJKLMNOPQRST',
       amount: '500',
+      payload: { kind: 'unknown' as const },
       ledger: 1000,
       txHash: '0xhash1',
       at: '2026-03-01T10:00:00Z',
@@ -28,6 +29,7 @@ describe('ActivityPage Component', () => {
       commitmentId: '102',
       owner: 'GXYZ1234567890ABCDEFGHIJKLMNOPQRST',
       amount: '300',
+      payload: { kind: 'unknown' as const },
       ledger: 1005,
       txHash: '0xhash2',
       at: '2026-03-01T10:05:00Z',
@@ -140,6 +142,7 @@ describe('ActivityPage Component', () => {
       commitmentId: '99',
       owner: 'GABCD1234567890ABCDEFGHIJKLMNOPQRST',
       amount: '150',
+      payload: { kind: 'unknown' as const },
       ledger: 990,
       txHash: '0xhash0',
       at: '2026-03-01T09:50:00Z',
@@ -189,6 +192,7 @@ describe('ActivityPage Component', () => {
       commitmentId: '205',
       owner: 'GABCD1234567890ABCDEFGHIJKLMNOPQRST',
       amount: '900',
+      payload: { kind: 'unknown' as const },
       ledger: 1015,
       txHash: '0xhashnew',
       at: '2026-03-01T10:15:00Z',
@@ -343,6 +347,7 @@ describe('ActivityPage Component', () => {
       commitmentId: String(idx + 1),
       owner: 'GABCD1234567890ABCDEFGHIJKLMNOPQRST',
       amount: '10',
+      payload: { kind: 'unknown' as const },
       ledger: 1000 + idx,
       txHash: `0xhash-${idx + 1}`,
       at: '2026-03-01T10:00:00Z',
@@ -354,6 +359,7 @@ describe('ActivityPage Component', () => {
       commitmentId: `new-${idx + 1}`,
       owner: 'GABCD1234567890ABCDEFGHIJKLMNOPQRST',
       amount: '20',
+      payload: { kind: 'unknown' as const },
       ledger: 2000 + idx,
       txHash: `0xhash-new-${idx + 1}`,
       at: '2026-03-01T11:00:00Z',
@@ -392,5 +398,65 @@ describe('ActivityPage Component', () => {
     const rows = container.querySelectorAll('tbody tr');
     expect(rows).toHaveLength(500);
     expect(screen.getByText('new-1')).toBeDefined();
+  });
+
+  it('feed renders penalty sentence for decoded refund payloads', async () => {
+    vi.spyOn(eventsLib, 'fetchEscrowEvents').mockResolvedValue({
+      events: [
+        {
+          id: 'ev-refund-1',
+          kind: 'refund',
+          commitmentId: '42',
+          owner: 'GABCD1234567890ABCDEFGHIJKLMNOPQRST',
+          amount: '950000000',
+          payload: {
+            kind: 'refund',
+            asset: 'XLM',
+            amount: 1_000_000_000n,
+            refundedAmount: 950_000_000n,
+            penalty: 50_000_000n,
+            risk: 'Balanced',
+          },
+          ledger: 1030,
+          txHash: '0xrefund',
+          at: '2026-03-01T10:30:00Z',
+        },
+      ],
+      latestLedger: 1010,
+      rawCount: 1,
+      hasMore: false,
+      olderEventsAvailable: false,
+    });
+
+    render(<ActivityPage />);
+
+    expect(await screen.findByText('Early exit: 95 XLM returned, 5 XLM penalty')).toBeDefined();
+  });
+
+  it('lists admin events under an Admin filter group', async () => {
+    vi.spyOn(eventsLib, 'fetchEscrowEvents').mockResolvedValue({
+      events: [],
+      latestLedger: 1010,
+      rawCount: 0,
+      hasMore: false,
+      olderEventsAvailable: false,
+    });
+
+    const { container } = render(<ActivityPage />);
+    await waitFor(() => {
+      expect(screen.getByText(/No events found matching criteria/i)).toBeDefined();
+    });
+
+    const adminGroup = container.querySelector('optgroup[label="Admin"]');
+    expect(adminGroup).not.toBeNull();
+    for (const kind of [
+      'pause',
+      'deposit_yield_pool',
+      'withdraw_yield_pool',
+      'set_grace_period',
+      'attestor_added',
+    ]) {
+      expect(adminGroup?.querySelector(`option[value="${kind}"]`)).not.toBeNull();
+    }
   });
 });

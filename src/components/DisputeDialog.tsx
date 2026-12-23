@@ -4,8 +4,20 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { useWallet } from '@/components/WalletProvider';
 import { TxErrorNotice } from '@/components/TxErrorNotice';
 import { TxPreviewDialog, type TxPreviewData } from '@/components/TxPreviewDialog';
-import { MAX_DISPUTE_REASON } from '@/lib/soroban/dispute';
+import {
+  DISPUTE_CATEGORY_LABELS,
+  DisputeCategory,
+  MAX_DISPUTE_REASON,
+} from '@/lib/soroban/dispute';
 import type { Commitment } from '@/lib/commitments';
+
+const DISPUTE_CATEGORIES: DisputeCategory[] = [
+  DisputeCategory.ValueMismatch,
+  DisputeCategory.NonCompliance,
+  DisputeCategory.FraudSuspicion,
+  DisputeCategory.OperationalFailure,
+  DisputeCategory.Other,
+];
 
 interface DisputeDialogProps {
   open: boolean;
@@ -21,8 +33,10 @@ export function DisputeDialog({ open, commitment, onClose, onSuccess }: DisputeD
   const confirmRef = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const titleId = useId();
+  const categoryId = useId();
   const reasonId = useId();
 
+  const [category, setCategory] = useState<DisputeCategory>(DisputeCategory.Other);
   const [reason, setReason] = useState('');
   const [loading, setLoading] = useState(false);
   const [signing, setSigning] = useState(false);
@@ -35,6 +49,7 @@ export function DisputeDialog({ open, commitment, onClose, onSuccess }: DisputeD
     const dlg = ref.current;
     if (!dlg) return;
     if (open && !dlg.open) {
+      setCategory(DisputeCategory.Other);
       setReason('');
       setError(null);
       setPrepared(null);
@@ -75,6 +90,7 @@ export function DisputeDialog({ open, commitment, onClose, onSuccess }: DisputeD
         const prep = await prepareFn({
           commitmentId: commitment.id,
           caller: address,
+          category,
           reason: reason.trim(),
         });
         if (prep) {
@@ -82,14 +98,19 @@ export function DisputeDialog({ open, commitment, onClose, onSuccess }: DisputeD
           return;
         }
       }
-      await escrow.openDispute({ commitmentId: commitment.id, caller: address, reason: reason.trim() });
+      await escrow.openDispute({
+        commitmentId: commitment.id,
+        caller: address,
+        category,
+        reason: reason.trim(),
+      });
       onSuccess(commitment);
     } catch (err) {
       setError(err);
     } finally {
       setLoading(false);
     }
-  }, [address, commitment, onSuccess, reason]);
+  }, [address, category, commitment, onSuccess, reason]);
 
   const confirmPreview = useCallback(async () => {
     if (!commitment || !prepared) return;
@@ -100,7 +121,12 @@ export function DisputeDialog({ open, commitment, onClose, onSuccess }: DisputeD
       if ('submitPrepared' in escrow && typeof escrow.submitPrepared === 'function') {
         await escrow.submitPrepared(prepared as Parameters<typeof escrow.submitPrepared>[0]);
       } else {
-        await escrow.openDispute({ commitmentId: commitment.id, caller: address ?? '', reason: reason.trim() });
+        await escrow.openDispute({
+          commitmentId: commitment.id,
+          caller: address ?? '',
+          category,
+          reason: reason.trim(),
+        });
       }
       setPrepared(null);
       onSuccess(commitment);
@@ -110,7 +136,7 @@ export function DisputeDialog({ open, commitment, onClose, onSuccess }: DisputeD
     } finally {
       setSigning(false);
     }
-  }, [address, commitment, onSuccess, prepared, reason]);
+  }, [address, category, commitment, onSuccess, prepared, reason]);
 
   const cancelPreview = useCallback(() => {
     if (signing) return;
@@ -164,6 +190,19 @@ export function DisputeDialog({ open, commitment, onClose, onSuccess }: DisputeD
           </p>
         )}
         {error != null && <TxErrorNotice error={error} />}
+        <label htmlFor={categoryId}>Category</label>
+        <select
+          id={categoryId}
+          value={category}
+          onChange={(e) => setCategory(Number(e.target.value) as DisputeCategory)}
+          disabled={!ready || loading || signing}
+        >
+          {DISPUTE_CATEGORIES.map((value) => (
+            <option key={value} value={value}>
+              {DISPUTE_CATEGORY_LABELS[value]}
+            </option>
+          ))}
+        </select>
         <label htmlFor={reasonId}>Reason</label>
         <textarea
           id={reasonId}
