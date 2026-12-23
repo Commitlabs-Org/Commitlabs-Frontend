@@ -126,12 +126,14 @@ Keep the SDK range identical in both `package.json` files. After changing depend
   rustup target add wasm32-unknown-unknown wasm32v1-none
   ```
 - **`npm ci` fails with `EBADENGINE`**:
-  First check that `node -v` reports Node 20 (`nvm use`). If it does, `package-lock.json` has probably locked a package that needs a newer Node, such as `@stellar/stellar-sdk` 16. Make sure both `package.json` files declare `^15.1.0`, then resync the lockfile under Node 20 and commit it:
+  First check that `node -v` reports Node 20 (`nvm use`). If it does, `package-lock.json` has probably locked a package that needs a newer Node, such as `@stellar/stellar-sdk` 16. Make sure both `package.json` files declare `^15.1.0`, then restore the last good lockfile (from `origin/master` or your upstream remote), resync it under Node 20, and commit it:
   ```bash
   nvm use
+  git checkout origin/master -- package-lock.json
   npm install --package-lock-only
   npm ci
   ```
+  Do not skip the restore: `npm install --package-lock-only` alone keeps the incompatible locked version and fails with the same `EBADENGINE`.
 - **CI reports ABI drift on `packages/escrow-client/package.json`**:
   The generator's output was committed unfiltered, or the script's restore step was bypassed. Restore the pinned file with `git checkout origin/master -- packages/escrow-client/package.json` (or your upstream remote), then regenerate with `npm run bindings` instead of calling `stellar contract bindings typescript` directly. The script restores whichever `package.json` is committed, so a committed `^16` range can also surface as an `npm ci` failure instead of drift.
 - **`npm run build` fails in `prebuild` (`validate-env.mjs`)**:
