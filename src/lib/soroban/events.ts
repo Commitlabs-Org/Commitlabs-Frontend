@@ -1,5 +1,12 @@
 import { getActiveConfig } from '../config';
 import { nativeToScVal, rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
+import {
+  decodeEventPayload,
+  type EscrowEventPayload,
+} from './event-payloads';
+
+export { decodeEventPayload, describeEvent } from './event-payloads';
+export type { EscrowEventPayload } from './event-payloads';
 
 export interface DecodedEscrowEvent {
   id: string;
@@ -8,6 +15,7 @@ export interface DecodedEscrowEvent {
   owner?: string;
   amount?: string;
   description?: string;
+  payload: EscrowEventPayload;
   ledger: number;
   txHash: string;
   at: string;
@@ -50,7 +58,14 @@ export function decodeEscrowEvent(event: RawEvent): DecodedEscrowEvent {
 
   try {
     if (!event.topic || event.topic.length === 0) {
-      return { id: eventId, kind: 'unknown', ledger, txHash, at };
+      return {
+        id: eventId,
+        kind: 'unknown',
+        payload: { kind: 'unknown' },
+        ledger,
+        txHash,
+        at,
+      };
     }
 
     const decodedTopics = event.topic.map((t) => {
@@ -127,6 +142,60 @@ export function decodeEscrowEvent(event: RawEvent): DecodedEscrowEvent {
       }
     }
 
+    if (commitmentId === undefined && isRecord(decodedValue)) {
+      const rawId = decodedValue.id ?? decodedValue.commitment_id ?? decodedValue.commitmentId;
+      if (rawId !== undefined && rawId !== null) commitmentId = String(rawId);
+    }
+
+    const payload = decodeEventPayload({
+      kind,
+      topics: decodedTopics,
+      value: decodedValue,
+      commitmentId,
+      owner,
+    });
+
+    if (payload.kind === 'dispute' && payload.reasonText !== undefined) {
+      description = payload.reasonText.slice(0, 100);
+    }
+
+    switch (payload.kind) {
+      case 'create_commitment':
+      case 'fund_escrow':
+      case 'dispute':
+      case 'deposit_yield_pool':
+      case 'withdraw_yield_pool':
+        amount = payload.amount.toString();
+        break;
+      case 'release':
+      case 'resolve_dispute':
+        amount = payload.payout.toString();
+        break;
+      case 'refund':
+      case 'refund_partial':
+        amount = payload.refundedAmount.toString();
+        break;
+      case 'cancel_commitment':
+      case 'commitment_violated':
+      case 'record_attestation':
+      case 'set_grace_period':
+      case 'set_violation_threshold':
+      case 'set_fee_recipient':
+      case 'admin_proposed':
+      case 'admin_accepted':
+      case 'admin_proposal_cancelled':
+      case 'pause':
+      case 'unpause':
+      case 'attestor_added':
+      case 'attestor_removed':
+      case 'ownership_transfer_offered':
+      case 'ownership_accepted':
+      case 'ownership_transfer_cancelled':
+      case 'upgrade':
+        amount = undefined;
+        break;
+    }
+
     return {
       id: eventId,
       kind,
@@ -134,6 +203,7 @@ export function decodeEscrowEvent(event: RawEvent): DecodedEscrowEvent {
       owner,
       amount,
       description,
+      payload,
       ledger,
       txHash,
       at,
@@ -142,6 +212,7 @@ export function decodeEscrowEvent(event: RawEvent): DecodedEscrowEvent {
     return {
       id: eventId,
       kind: 'unknown',
+      payload: { kind: 'unknown' },
       ledger,
       txHash,
       at,
