@@ -1604,6 +1604,7 @@ impl EscrowContract {
     /// - `NotInitialized` — contract not initialized
     /// - `NotFound` — commitment does not exist
     /// - `Unauthorized` — caller is not the commitment owner
+    /// - `NoPendingTransfer` — no pending transfer exists for this commitment
     pub fn cancel_ownership_transfer(env: Env, commitment_id: u64) -> Result<(), Error> {
         Self::require_init(&env)?;
         Self::bump_instance(&env);
@@ -1611,6 +1612,14 @@ impl EscrowContract {
         let c = Self::load(&env, commitment_id)?;
         Self::bump_persistent_entry_to_maturity(&env, &DataKey::Commitment(c.id), c.maturity);
         c.owner.require_auth();
+
+        if !env
+            .storage()
+            .persistent()
+            .has(&DataKey::PendingOwner(commitment_id))
+        {
+            return Err(Error::NoPendingTransfer);
+        }
 
         env.storage()
             .persistent()
