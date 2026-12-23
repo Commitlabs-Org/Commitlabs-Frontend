@@ -5,12 +5,10 @@
  * calls live in `escrow.ts`.
  */
 
-/** Client-side bound for the reason string. The contract accepts it unbounded. */
+/** Byte-length bound for the reason string. Matches `MAX_DISPUTE_REASON_BYTES` in the escrow contract. */
 export const MAX_DISPUTE_REASON = 1000;
 
-/** Mirrors the contract's `DisputeReason` enum. The on-chain categorizer is a
- * stub that always returns `Other`, so the frontend treats the category as
- * advisory metadata only. */
+/** Mirrors the contract's `DisputeReason` enum. Submitted on-chain via `dispute_with_category`. */
 export enum DisputeCategory {
   ValueMismatch = 0,
   NonCompliance = 1,

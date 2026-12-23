@@ -5,6 +5,7 @@ import { useWallet } from '@/components/WalletProvider';
 import { useProtocolStatus } from '@/components/ProtocolStatusProvider';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { TxErrorNotice } from '@/components/TxErrorNotice';
+import { TxPreviewDialog } from '@/components/TxPreviewDialog';
 import {
   getAdmin,
   getPendingAdmin,
@@ -18,11 +19,27 @@ import {
   setViolationThreshold,
   proposeAdmin,
   cancelAdminProposal,
+  depositYieldPool,
+  withdrawYieldPool,
   validateGracePeriod,
   validateViolationThreshold,
   validateAddress,
   MAX_LOCK_DURATION_SECONDS,
 } from '@/lib/soroban/admin';
+import { getYieldPoolStatus } from '@/lib/soroban/protocol-status';
+import type { YieldPoolStatus } from '@/lib/soroban/protocol-policy';
+import { submitPrepared, type PreparedInvocation } from '@/lib/soroban/tx';
+import { AMOUNT_ERROR_MESSAGES, formatAmount, parseAmount } from '@/lib/amount';
+import { fetchXlmBalance } from '@/lib/wallet';
+
+const STROOPS_PER_XLM = 10_000_000n;
+
+/** Exact decimal XLM string -> stroops, without floats. */
+function parseBalanceStroops(balance: string): bigint {
+  const [whole = '', fraction = ''] = balance.trim().split('.');
+  if (!/^\d+$/.test(whole) || !/^\d*$/.test(fraction)) return 0n;
+  return BigInt(whole) * STROOPS_PER_XLM + BigInt((fraction + '0000000').slice(0, 7));
+}
 
 export default function AdminPage() {
   const { status: walletStatus, address } = useWallet();
@@ -34,18 +51,26 @@ export default function AdminPage() {
   const [gracePeriod, setGracePeriodState] = useState<bigint | null>(null);
   const [violationThreshold, setViolationThresholdState] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [yieldPool, setYieldPool] = useState<YieldPoolStatus | null>(null);
+  const [yieldPoolError, setYieldPoolError] = useState<string | null>(null);
+  const [xlmBalance, setXlmBalance] = useState<bigint | null>(null);
 
   // Form states
   const [gracePeriodInput, setGracePeriodInput] = useState('');
   const [thresholdInput, setThresholdInput] = useState('');
   const [feeRecipientInput, setFeeRecipientInput] = useState('');
   const [newAdminInput, setNewAdminInput] = useState('');
+  const [depositInput, setDepositInput] = useState('');
+  const [withdrawInput, setWithdrawInput] = useState('');
+  const [prepared, setPrepared] = useState<PreparedInvocation | null>(null);
 
   // Form validation errors
   const [gracePeriodErr, setGracePeriodErr] = useState<string | null>(null);
   const [thresholdErr, setThresholdErr] = useState<string | null>(null);
   const [feeRecipientErr, setFeeRecipientErr] = useState<string | null>(null);
   const [newAdminErr, setNewAdminErr] = useState<string | null>(null);
+  const [depositErr, setDepositErr] = useState<string | null>(null);
+  const [withdrawErr, setWithdrawErr] = useState<string | null>(null);
 
   // Active confirmation dialog
   type DialogAction =
@@ -83,9 +108,28 @@ export default function AdminPage() {
     }
   }, []);
 
+  const fetchYieldPool = useCallback(async () => {
+    try {
+      setYieldPool(await getYieldPoolStatus());
+      setYieldPoolError(null);
+    } catch (err) {
+      setYieldPoolError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const fetchBalance = useCallback(async (addr: string) => {
+    try {
+      const res = await fetchXlmBalance(addr);
+      setXlmBalance(res.status === 'success' ? parseBalanceStroops(res.balance) : null);
+    } catch {
+      setXlmBalance(null);
+    }
+  }, []);
+
   useEffect(() => {
     void fetchAdminData();
-  }, [fetchAdminData]);
+    void fetchYieldPool();
+  }, [fetchAdminData, fetchYieldPool]);
 
   const isConnected = walletStatus === 'connected' && Boolean(address);
   const isAdmin =
@@ -93,6 +137,86 @@ export default function AdminPage() {
     Boolean(adminAddress) &&
     Boolean(address) &&
     adminAddress!.toUpperCase() === address!.toUpperCase();
+
+  useEffect(() => {
+    if (!isAdmin || !address) {
+      setXlmBalance(null);
+      return;
+    }
+    void fetchBalance(address);
+  }, [isAdmin, address, fetchBalance]);
+
+  const handleYieldPoolSubmit = async (action: 'deposit' | 'withdraw') => {
+    if (!address || isPaused) return;
+    const input = action === 'deposit' ? depositInput : withdrawInput;
+    const setErr = action === 'deposit' ? setDepositErr : setWithdrawErr;
+    const parsed = parseAmount(input);
+    if (!parsed.ok) {
+      setErr(AMOUNT_ERROR_MESSAGES[parsed.reason]);
+      return;
+    }
+    if (action === 'deposit') {
+      if (xlmBalance === null) {
+        setDepositErr('Your XLM balance is unavailable. Try again before depositing.');
+        return;
+      }
+      if (parsed.value > xlmBalance) {
+        setDepositErr(`Amount exceeds your XLM balance of ${formatAmount(xlmBalance)} XLM.`);
+        return;
+      }
+    } else {
+      if (!yieldPool) {
+        setWithdrawErr('Yield pool status is unavailable.');
+        return;
+      }
+      if (parsed.value > yieldPool.available) {
+        setWithdrawErr(
+          `Amount exceeds the available yield pool balance of ${formatAmount(yieldPool.available)} XLM.`,
+        );
+        return;
+      }
+    }
+    setErr(null);
+    setTxError(null);
+    setSuccessMessage(null);
+    setIsSubmitting(true);
+    try {
+      const next =
+        action === 'deposit'
+          ? await depositYieldPool({ amount: parsed.value, caller: address })
+          : await withdrawYieldPool({ to: address, amount: parsed.value, caller: address });
+      setPrepared(next);
+    } catch (err) {
+      setTxError(err);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleConfirmPoolAction = async () => {
+    if (!prepared || !address) return;
+    const isDeposit = prepared.method === 'deposit_yield_pool';
+    setIsSubmitting(true);
+    setTxError(null);
+    setSuccessMessage(null);
+    try {
+      await submitPrepared(prepared);
+      setPrepared(null);
+      if (isDeposit) {
+        setDepositInput('');
+        setSuccessMessage('Yield pool deposit confirmed.');
+      } else {
+        setWithdrawInput('');
+        setSuccessMessage('Yield pool withdrawal confirmed.');
+      }
+      await Promise.all([fetchYieldPool(), refreshProtocolStatus(), fetchBalance(address)]);
+    } catch (err) {
+      setPrepared(null);
+      setTxError(err);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   const handleConfirmAction = async () => {
     if (!activeDialog || !address) return;
@@ -204,6 +328,134 @@ export default function AdminPage() {
                   ? 'Connect your wallet to access administrative controls.'
                   : 'Your connected wallet is not the contract administrator. Administrative write controls are disabled.'}
               </p>
+            </div>
+          )}
+        </div>
+
+        {/* Yield pool */}
+        <div className="card" style={{ marginBottom: '24px' }}>
+          <h2>Yield Pool</h2>
+          <p className="muted small">
+            The pool that pays commitment yield. Only the unreserved available portion can be withdrawn.
+          </p>
+          {yieldPoolError ? (
+            <p className="err small" role="alert">
+              Could not load yield pool status: {yieldPoolError}
+            </p>
+          ) : (
+            <ul className="kv">
+              <li>
+                <span>Balance</span>
+                <strong data-testid="yield-pool-balance">
+                  {yieldPool ? `${formatAmount(yieldPool.balance)} XLM` : 'Loading...'}
+                </strong>
+              </li>
+              <li>
+                <span>Reserved</span>
+                <strong data-testid="yield-pool-reserved">
+                  {yieldPool ? `${formatAmount(yieldPool.reserved)} XLM` : 'Loading...'}
+                </strong>
+              </li>
+              <li>
+                <span>Available</span>
+                <strong data-testid="yield-pool-available">
+                  {yieldPool ? `${formatAmount(yieldPool.available)} XLM` : 'Loading...'}
+                </strong>
+              </li>
+            </ul>
+          )}
+
+          {isAdmin && (
+            <div className="stack" style={{ marginTop: '16px' }}>
+              {isPaused && (
+                <p className="muted small">
+                  The contract is paused. Yield pool deposits and withdrawals are disabled.
+                </p>
+              )}
+              <p className="muted small">
+                Your XLM balance:{' '}
+                <strong data-testid="admin-xlm-balance">
+                  {xlmBalance !== null ? `${formatAmount(xlmBalance)} XLM` : 'Unavailable'}
+                </strong>
+              </p>
+              <form
+                noValidate
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleYieldPoolSubmit('deposit');
+                }}
+              >
+                <div className="field">
+                  <label htmlFor="yield-pool-deposit-input">Deposit Amount (XLM)</label>
+                  <input
+                    id="yield-pool-deposit-input"
+                    type="text"
+                    inputMode="decimal"
+                    value={depositInput}
+                    disabled={isPaused}
+                    onChange={(e) => {
+                      setDepositInput(e.target.value);
+                      if (depositErr) setDepositErr(null);
+                    }}
+                    placeholder="e.g. 100"
+                    aria-invalid={!!depositErr}
+                    aria-describedby={depositErr ? 'yield-pool-deposit-error' : undefined}
+                  />
+                  {depositErr && (
+                    <span id="yield-pool-deposit-error" className="err small" role="alert">
+                      {depositErr}
+                    </span>
+                  )}
+                </div>
+                <div style={{ marginTop: '12px' }}>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={isPaused || isSubmitting || !depositInput.trim()}
+                  >
+                    Deposit to Yield Pool
+                  </button>
+                </div>
+              </form>
+              <form
+                noValidate
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleYieldPoolSubmit('withdraw');
+                }}
+              >
+                <div className="field">
+                  <label htmlFor="yield-pool-withdraw-input">Withdraw Amount (XLM)</label>
+                  <input
+                    id="yield-pool-withdraw-input"
+                    type="text"
+                    inputMode="decimal"
+                    value={withdrawInput}
+                    disabled={isPaused}
+                    onChange={(e) => {
+                      setWithdrawInput(e.target.value);
+                      if (withdrawErr) setWithdrawErr(null);
+                    }}
+                    placeholder="e.g. 25"
+                    aria-invalid={!!withdrawErr}
+                    aria-describedby={withdrawErr ? 'yield-pool-withdraw-error' : undefined}
+                  />
+                  {withdrawErr && (
+                    <span id="yield-pool-withdraw-error" className="err small" role="alert">
+                      {withdrawErr}
+                    </span>
+                  )}
+                </div>
+                <div style={{ marginTop: '12px' }}>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={isPaused || isSubmitting || !withdrawInput.trim()}
+                  >
+                    Withdraw from Yield Pool
+                  </button>
+                </div>
+              </form>
             </div>
           )}
         </div>
@@ -491,6 +743,16 @@ export default function AdminPage() {
         onConfirm={handleConfirmAction}
         onCancel={() => {
           if (!isSubmitting) setActiveDialog(null);
+        }}
+      />
+
+      <TxPreviewDialog
+        open={prepared !== null}
+        preview={prepared}
+        pending={isSubmitting}
+        onConfirm={handleConfirmPoolAction}
+        onCancel={() => {
+          if (!isSubmitting) setPrepared(null);
         }}
       />
     </div>

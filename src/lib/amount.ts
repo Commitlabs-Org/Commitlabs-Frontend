@@ -42,7 +42,8 @@ export type AmountError =
   | 'invalid_characters'
   | 'too_many_decimals'
   | 'zero'
-  | 'above_max';
+  | 'above_max'
+  | 'insufficient_spendable';
 
 export type AmountResult = { ok: true; value: bigint } | { ok: false; reason: AmountError };
 
@@ -52,6 +53,7 @@ export const AMOUNT_ERROR_MESSAGES: Record<AmountError, string> = {
   too_many_decimals: 'Too many decimal places. Stellar assets support up to 7.',
   zero: 'Enter an amount greater than zero.',
   above_max: 'That is above the maximum of 100,000 per commitment.',
+  insufficient_spendable: 'That is more than your spendable XLM balance.',
 };
 
 const AMOUNT_PATTERN = /^\d+(\.\d+)?$/;

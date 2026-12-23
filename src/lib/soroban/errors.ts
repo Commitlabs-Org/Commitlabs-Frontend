@@ -23,6 +23,7 @@ export enum EscrowErrorCode {
   NoPendingTransfer = 20,
   TransferExpired = 21,
   BelowMinimum = 22,
+  ReasonTooLong = 23,
 }
 
 export interface ContractError {
@@ -164,6 +165,12 @@ export const CONTRACT_ERRORS: Record<EscrowErrorCode, ContractError> = {
     name: 'BelowMinimum',
     message: 'The partial withdrawal or the remaining principal is below the 1-unit minimum.',
     hint: 'Withdraw at least 1 unit and leave at least 1 unit, or exit the full amount.',
+  },
+  [EscrowErrorCode.ReasonTooLong]: {
+    code: EscrowErrorCode.ReasonTooLong,
+    name: 'ReasonTooLong',
+    message: 'The dispute reason exceeds the 1,000-byte maximum length.',
+    hint: 'Shorten your dispute reason to 1,000 bytes or fewer and try again.',
   },
 };
 

@@ -21,12 +21,15 @@ import {
   proposeAdmin,
   acceptAdmin,
   cancelAdminProposal,
+  depositYieldPool,
+  withdrawYieldPool,
   MAX_LOCK_DURATION_SECONDS,
 } from '../admin';
-import { invokeContract, simulateRead } from '../tx';
+import { invokeContract, prepareInvocation, simulateRead } from '../tx';
 
 vi.mock('../tx', () => ({
   invokeContract: vi.fn(),
+  prepareInvocation: vi.fn(),
   simulateRead: vi.fn(),
 }));
 
@@ -327,5 +330,57 @@ describe('admin write functions', () => {
       source: validAdmin,
       signer: validAdmin,
     });
+  });
+});
+
+describe('yield pool wrappers', () => {
+  const prepared = { method: 'deposit_yield_pool' } as any;
+
+  beforeEach(() => {
+    vi.mocked(prepareInvocation).mockResolvedValue(prepared);
+  });
+
+  it('deposit encodes i128 stroops', async () => {
+    const res = await depositYieldPool({ amount: '12.5', caller: validAdmin });
+    expect(res).toBe(prepared);
+    const call = vi.mocked(prepareInvocation).mock.calls[0][0];
+    expect(call.method).toBe('deposit_yield_pool');
+    expect(call.source).toBe(validAdmin);
+    expect(call.signer).toBe(validAdmin);
+    expect(call.args).toHaveLength(1);
+    expect(call.args[0].toXDR('base64')).toBe(
+      nativeToScVal(125_000_000n, { type: 'i128' }).toXDR('base64'),
+    );
+  });
+
+  it('withdraw encodes recipient and i128 stroops', async () => {
+    const res = await withdrawYieldPool({
+      to: validNewAdmin,
+      amount: '0.0000001',
+      caller: validAdmin,
+    });
+    expect(res).toBe(prepared);
+    const call = vi.mocked(prepareInvocation).mock.calls[0][0];
+    expect(call.method).toBe('withdraw_yield_pool');
+    expect(call.source).toBe(validAdmin);
+    expect(call.args).toHaveLength(2);
+    expect(call.args[0].toXDR('base64')).toBe(
+      new Address(validNewAdmin).toScVal().toXDR('base64'),
+    );
+    expect(call.args[1].toXDR('base64')).toBe(
+      nativeToScVal(1n, { type: 'i128' }).toXDR('base64'),
+    );
+  });
+
+  it('rejects invalid amounts and recipients without simulating', async () => {
+    await expect(depositYieldPool({ amount: '1.12345678', caller: validAdmin })).rejects.toThrow(
+      /decimal/i,
+    );
+    await expect(depositYieldPool({ amount: '0', caller: validAdmin })).rejects.toThrow(/greater than zero/i);
+    await expect(depositYieldPool({ amount: 0n, caller: validAdmin })).rejects.toThrow(/invalid amount/i);
+    await expect(
+      withdrawYieldPool({ to: 'bad-address', amount: '1', caller: validAdmin }),
+    ).rejects.toThrow(/invalid recipient/i);
+    expect(prepareInvocation).not.toHaveBeenCalled();
   });
 });
