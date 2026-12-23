@@ -17,6 +17,11 @@ vi.mock('@/lib/config', async (importOriginal) => {
 
 
 // Mock commitments data for dashboard test
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+
 vi.mock('@/lib/commitments', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/commitments')>();
   return {

@@ -18,6 +18,14 @@ const base = {
 
 let seed: Commitment[] = [];
 
+const { replaceMock, searchParamsMock } = vi.hoisted(() => ({
+  replaceMock: vi.fn(),
+  searchParamsMock: { current: new URLSearchParams() },
+}));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: replaceMock }),
+  useSearchParams: () => searchParamsMock.current,
+}));
 vi.mock('@/lib/commitments', async (orig) => ({
   ...(await orig<typeof import('@/lib/commitments')>()),
   loadCommitments: () => ({ items: seed, dropped: 0, corrupt: false, storageUnavailable: false }),
@@ -37,6 +45,8 @@ async function seriousViolations() {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
+  searchParamsMock.current = new URLSearchParams();
   const now = Date.now();
   seed = [
     { ...base, id: 'CMT-ACTIVE', amount: '10000000000', durationDays: 100, createdAt: now - 40 * DAY, status: 'active' },
@@ -86,5 +96,16 @@ describe('dashboard accessibility', () => {
     render(<DashboardPage />);
     await user.click(await screen.findByRole('button', { name: 'Settle' }));
     expect(screen.getAllByRole('status').some((s) => s.textContent === 'Commitment CMT-MATURED settled')).toBe(true);
+  });
+
+  it('has no serious axe violations in the filtered empty state and labels filters', async () => {
+    searchParamsMock.current = new URLSearchParams('status=settled');
+    render(<DashboardPage />);
+    expect(await screen.findByText('No commitments match')).toBeTruthy();
+    expect(screen.getByRole('searchbox', { name: 'Search commitments' })).toBeTruthy();
+    expect(screen.getByLabelText('Status')).toBeTruthy();
+    expect(screen.getByLabelText('Sort by')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeTruthy();
+    expect(await seriousViolations()).toEqual([]);
   });
 });

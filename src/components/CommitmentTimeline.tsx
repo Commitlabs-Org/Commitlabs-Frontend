@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { explorerTx } from '@/lib/config';
 import { formatAbsoluteTime, formatRelativeTime } from '@/lib/soroban/read';
 import type { DecodedEscrowEvent } from '@/lib/soroban/events';
+import { describeEvent } from '@/lib/soroban/event-payloads';
 import { CopyButton } from '@/components/CopyButton';
 
 const PAGE_LIMIT = 20;
@@ -161,9 +162,12 @@ export function CommitmentTimeline({ commitmentId }: { commitmentId: string }) {
                     {' · '}Ledger {event.ledger}
                   </span>
                 </div>
-                <div className="small muted mt">
-                  Amount: {event.amount === undefined ? '—' : `${formatAmount(event.amount)} units`}
-                </div>
+                <div className="small mt">{describeEvent(event)}</div>
+                {(event.payload?.kind ?? 'unknown') === 'unknown' && (
+                  <div className="small muted mt">
+                    Amount: {event.amount === undefined ? '—' : `${formatAmount(event.amount)} units`}
+                  </div>
+                )}
                 {event.txHash && (
                   <span className="copy-control">
                     <a

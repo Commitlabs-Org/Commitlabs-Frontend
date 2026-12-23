@@ -1,6 +1,13 @@
 import { Address, nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk';
-import { invokeContract, simulateRead, type InvokeResult } from './tx';
+import {
+  invokeContract,
+  prepareInvocation,
+  simulateRead,
+  type InvokeResult,
+  type PreparedInvocation,
+} from './tx';
 import { decodeBool } from './protocol-status';
+import { AMOUNT_ERROR_MESSAGES, MAX_AMOUNT, parseAmount } from '@/lib/amount';
 
 export const SECONDS_PER_DAY = 86_400n;
 export const MAX_DURATION_DAYS = 365n;
@@ -332,5 +339,48 @@ export async function cancelAdminProposal(caller: string): Promise<InvokeResult>
     args: [],
     source: caller,
     signer: caller,
+  });
+}
+
+function parsePoolAmount(amount: bigint | string): bigint {
+  if (typeof amount === 'bigint') {
+    if (amount <= 0n || amount > MAX_AMOUNT) throw new Error('Invalid amount.');
+    return amount;
+  }
+  const parsed = parseAmount(amount);
+  if (!parsed.ok) throw new Error(AMOUNT_ERROR_MESSAGES[parsed.reason]);
+  return parsed.value;
+}
+
+/** Prepares and simulates `deposit_yield_pool(amount)` without signing. */
+export async function depositYieldPool(params: {
+  amount: bigint | string;
+  caller: string;
+}): Promise<PreparedInvocation> {
+  const amount = parsePoolAmount(params.amount);
+  return prepareInvocation({
+    method: 'deposit_yield_pool',
+    args: [nativeToScVal(amount, { type: 'i128' })],
+    source: params.caller,
+    signer: params.caller,
+  });
+}
+
+/** Prepares and simulates `withdraw_yield_pool(to, amount)` without signing. */
+export async function withdrawYieldPool(params: {
+  to: string;
+  amount: bigint | string;
+  caller: string;
+}): Promise<PreparedInvocation> {
+  const valid = validateAddress(params.to, 'Recipient');
+  if (!valid.valid || !valid.value) {
+    throw new Error(valid.error ?? 'Invalid recipient address.');
+  }
+  const amount = parsePoolAmount(params.amount);
+  return prepareInvocation({
+    method: 'withdraw_yield_pool',
+    args: [new Address(valid.value).toScVal(), nativeToScVal(amount, { type: 'i128' })],
+    source: params.caller,
+    signer: params.caller,
   });
 }

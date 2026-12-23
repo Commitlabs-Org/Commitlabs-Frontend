@@ -24,6 +24,7 @@ function event(
     kind,
     commitmentId: '42',
     amount: '10000000',
+    payload: { kind: 'unknown' },
     ledger,
     txHash: '',
     at: new Date(1700000000000 + ledger * 1000).toISOString(),
@@ -76,6 +77,32 @@ describe('CommitmentTimeline', () => {
     expect(within(items[0]).getByRole('link', { name: 'View transaction' }).getAttribute('href')).toContain(
       '/tx/'
     );
+  });
+
+  it('renders a detailed sentence for decoded event payloads', async () => {
+    vi.mocked(fetchEscrowEvents).mockResolvedValue(
+      result([
+        event('refund-1', 'refund', 20, {
+          amount: '950000000',
+          payload: {
+            kind: 'refund',
+            asset: 'XLM',
+            amount: 1_000_000_000n,
+            refundedAmount: 950_000_000n,
+            penalty: 50_000_000n,
+            risk: 'Balanced',
+          },
+        }),
+      ])
+    );
+
+    render(<CommitmentTimeline commitmentId="42" />);
+    const list = await screen.findByRole('list', {
+      name: 'Lifecycle events for commitment 42, newest first',
+    });
+    const item = within(list).getAllByRole('listitem')[0];
+    expect(item.textContent).toContain('Early exit: 95 XLM returned, 5 XLM penalty');
+    expect(item.textContent).not.toContain('Amount:');
   });
 
   it('loads older events with the cursor returned by the first page', async () => {

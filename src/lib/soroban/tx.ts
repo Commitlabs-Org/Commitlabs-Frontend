@@ -9,9 +9,9 @@ import {
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
-import { getPublicKey, isConnected, signTransaction } from '@stellar/freighter-api';
 import { getActiveConfig } from '@/lib/config';
 import { STELLAR_DECIMALS } from '@/lib/amount';
+import { getWalletAddress, getWalletNetworkPassphrase, signWithWallet, walletNetworkLabel } from '@/lib/wallet';
 import { TxError, toTxError } from '@/lib/soroban/errors';
 
 const TX_TIMEOUT_SECONDS = 300;
@@ -120,23 +120,25 @@ export async function prepareInvocation({
     });
   }
 
-  const connected = await isConnected();
-  if (!connected) {
-    throw new TxError('failed', 'Freighter wallet is not connected.', {
-      hint: 'Connect your wallet, then try again.',
-    });
-  }
-
-  const walletAddress = await getPublicKey();
-  if (!walletAddress) {
-    throw new TxError('failed', 'Wallet access was not granted.', {
-      hint: 'Approve the connection request in Freighter and try again.',
-    });
-  }
+  const walletAddress = await getWalletAddress();
   if (walletAddress !== source || walletAddress !== signer) {
     throw new TxError('rejected', 'The connected wallet is not the owner of this commitment.', {
       hint: 'Connect the wallet that owns this commitment and try again.',
     });
+  }
+
+  const walletPassphrase = await getWalletNetworkPassphrase();
+  if (walletPassphrase !== config.passphrase) {
+    const walletNetwork = walletNetworkLabel(walletPassphrase);
+    const appNetwork = walletNetworkLabel(config.passphrase) ?? config.networkDetails.label;
+    throw new TxError(
+      'wrong-network',
+      `Freighter is on the ${walletNetwork} network (${walletPassphrase}), but this app is configured for ${appNetwork} (${config.passphrase}).`,
+      {
+        hint: `Switch Freighter to ${appNetwork} and try again.`,
+        details: `Wallet network passphrase: ${walletPassphrase}\nApp network passphrase: ${config.passphrase}`,
+      },
+    );
   }
 
   let account: Account;
@@ -210,7 +212,7 @@ export async function submitPrepared(
           ? prepared.tx.toXDR()
           : '';
 
-  const signed = await signTransaction(xdrString, { networkPassphrase: config.passphrase });
+  const signed = await signWithWallet(xdrString, config.passphrase);
   const sent = await rpcServer().sendTransaction(new Transaction(signed, config.passphrase));
   if (sent.status === 'ERROR') {
     throw toTxError(sent);
