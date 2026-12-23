@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { formatAmount, penaltyOf } from '@/lib/amount';
+import { formatAmount } from '@/lib/amount';
 import {
   effectiveStatus,
   fmt,
@@ -34,8 +34,8 @@ import {
   isActionBlocked,
   isPayoutUncovered,
 } from '@/lib/soroban/protocol-policy';
-import { useProtocolParams } from '@/lib/protocol';
-import { CONTRACT_ERRORS, EscrowErrorCode, TxError } from '@/lib/soroban/errors';
+import { TxError } from '@/lib/soroban/errors';
+import { useCommitmentActions } from '@/components/useCommitmentActions';
 import { YieldCoverageChip } from '@/components/YieldCoverageChip';
 import { fetchXlmBalance } from '@/lib/wallet';
 import { shortAddress } from '@/lib/format';
@@ -53,39 +53,9 @@ interface Notice {
   canReset: boolean;
 }
 
-interface ExitSuccessNotice {
-  commitmentId: string;
-  asset: string;
-  exitAmount: bigint;
-  penaltyAmount: bigint;
-  transactionHash: string;
-}
-
-interface SettlementSuccessNotice {
-  commitmentId: string;
-  asset: string;
-  settlementAmount: bigint;
-  transactionHash: string;
-}
-
 type PendingAction = { kind: 'exit' | 'remove' | 'fund' | 'cancel'; id: string };
 
 const WEEK_MS = 7 * 86_400_000;
-
-// Single source for the preview numbers shown in the exit dialog.
-function exitBreakdown(c: Commitment, gracePeriodSeconds = 0, now = Date.now()) {
-  const principal = BigInt(c.amount);
-  const inGracePeriod =
-    gracePeriodSeconds > 0 && now <= c.createdAt + gracePeriodSeconds * 1000;
-  const penaltyAmount = inGracePeriod ? 0n : penaltyOf(principal, c.penalty);
-  return {
-    principal,
-    penaltyPct: inGracePeriod ? 0 : c.penalty,
-    penaltyAmount,
-    returned: principal - penaltyAmount,
-    inGracePeriod,
-  };
-}
 
 type BalanceState =
   | { status: 'idle' }
@@ -98,25 +68,15 @@ export default function DashboardPage() {
   const { config: networkConfig } = useNetwork();
   const { status, address } = useWallet();
   const protocolStatus = useProtocolStatus();
-  const { params: protocolParams } = useProtocolParams();
-  const gracePeriodSeconds = protocolParams.gracePeriodSeconds;
   const isPaused = protocolStatus.status === 'ok' && protocolStatus.paused;
-  const exitBlocked = isActionBlocked('early_exit', isPaused);
-  const exitPauseReason = getActionPauseReason('early_exit', isPaused);
   const fundBlocked = isActionBlocked('fund_escrow', isPaused);
   const [list, setList] = useState<Commitment[] | null>(null);
   const [pending, setPending] = useState<PendingAction | null>(null);
-  const [exitPending, setExitPending] = useState(false);
-  const [exitError, setExitError] = useState<unknown>(null);
-  const [exitResult, setExitResult] = useState<ExitSuccessNotice | null>(null);
   const [fundPending, setFundPending] = useState(false);
   const [fundError, setFundError] = useState<unknown>(null);
   const [cancelPending, setCancelPending] = useState(false);
   const [cancelError, setCancelError] = useState<unknown>(null);
   const [now, setNow] = useState(Date.now());
-  const [settlingIds, setSettlingIds] = useState<ReadonlySet<string>>(new Set());
-  const [settleError, setSettleError] = useState<unknown>(null);
-  const [settleResult, setSettleResult] = useState<SettlementSuccessNotice | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null);
   const [recentEvents, setRecentEvents] = useState<DecodedEscrowEvent[]>([]);
@@ -126,10 +86,7 @@ export default function DashboardPage() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [balanceState, setBalanceState] = useState<BalanceState>({ status: 'idle' });
-  const [disputeDialog, setDisputeDialog] = useState<Commitment | null>(null);
-  const [partialExitDialog, setPartialExitDialog] = useState<Commitment | null>(null);
   const [disputeRecords, setDisputeRecords] = useState<Record<string, DisputeRecord>>({});
-  const [disputeError, setDisputeError] = useState<unknown>(null);
   const syncRequest = useRef(0);
 
   useEffect(() => {
@@ -319,6 +276,27 @@ export default function DashboardPage() {
     reload();
   }
 
+  const actions = useCommitmentActions(null, {
+    onUpdate: update,
+    onAnnounce: setAnnouncement,
+    onDisputeRecord: (id, record) => {
+      if (record) setDisputeRecords((prev) => ({ ...prev, [id]: record }));
+    },
+  });
+  const {
+    exitBlocked,
+    exitPauseReason,
+    exitPending,
+    exitError,
+    exitResult,
+    settlingIds,
+    settleError,
+    settleResult,
+    disputeDialog,
+    partialExitDialog,
+    disputeError,
+  } = actions;
+
   async function confirmPending() {
     if (!pending) return;
     const c = (list ?? []).find((x) => x.id === pending.id);
@@ -422,166 +400,15 @@ export default function DashboardPage() {
       return;
     }
 
-    if (exitBlocked) {
-      setPending(null);
-      return;
-    }
-
-    const isOnChain = !c.demo && /^\d+$/.test(c.id);
-    if (!isOnChain) {
-      setPending(null);
-      update(c.id, { status: 'exited' });
-      setAnnouncement(`Commitment ${c.id} exited early`);
-      return;
-    }
-
-    if (!address) {
-      setPending(null);
-      setExitError(new TxError('failed', 'Connect your wallet to exit this commitment on-chain.'));
-      return;
-    }
-
-    setExitPending(true);
-    setExitError(null);
-    try {
-      const { earlyExitCommitment } = await import('@/lib/soroban/escrow');
-      const result = await earlyExitCommitment({ commitmentId: c.id, caller: address });
-      update(c.id, {
-        status: 'exited',
-        exitAmount: result.exitAmount.toString(),
-        exitPenaltyAmount: result.penaltyAmount.toString(),
-        exitTxHash: result.transactionHash,
-      });
-      setPending(null);
-      setExitResult({
-        commitmentId: c.id,
-        asset: c.asset,
-        exitAmount: result.exitAmount,
-        penaltyAmount: result.penaltyAmount,
-        transactionHash: result.transactionHash,
-      });
-      setAnnouncement(
-        `Commitment ${c.id} exited early: ${formatAmount(result.exitAmount)} ${c.asset} returned, ${formatAmount(result.penaltyAmount)} ${c.asset} penalty paid`,
-      );
-    } catch (err) {
-      setExitError(err);
-      setPending(null);
-    } finally {
-      setExitPending(false);
-    }
-  }
-
-  async function handleSettle(c: Commitment) {
-    setSettleError(null);
-
-    const isOnChain = !c.demo && /^\d+$/.test(c.id);
-    if (!isOnChain) {
-      update(c.id, { status: 'settled' });
-      setAnnouncement(`Commitment ${c.id} settled`);
-      return;
-    }
-
-    const accruedYield = BigInt(c.accrued_yield ?? c.accruedYield ?? projectedYield(c));
-    if (
-      protocolStatus.status === 'ok' &&
-      isPayoutUncovered(accruedYield, protocolStatus.yieldPool)
-    ) {
-      const contractError = CONTRACT_ERRORS[EscrowErrorCode.InsufficientYieldPool];
-      setSettleError(
-        new TxError('contract', COVERAGE_WARNING_MESSAGE, {
-          code: EscrowErrorCode.InsufficientYieldPool,
-          hint: contractError.hint,
-        }),
-      );
-      setAnnouncement(`Commitment ${c.id} was not settled. ${COVERAGE_WARNING_MESSAGE}`);
-      return;
-    }
-
-    if (!address || c.owner !== address) {
-      setSettleError(
-        new TxError('rejected', 'Connect the wallet that owns this commitment to settle it.'),
-      );
-      setAnnouncement(`Commitment ${c.id} was not settled. Connect the owner wallet.`);
-      return;
-    }
-
-    setSettlingIds((prev) => new Set(prev).add(c.id));
-    try {
-      const { settleCommitment } = await import('@/lib/soroban/escrow');
-      const result = await settleCommitment({ commitmentId: c.id, caller: address });
-      update(c.id, {
-        status: 'settled',
-        settlementAmount: result.settlementAmount.toString(),
-        settlementTxHash: result.transactionHash,
-      });
-      setSettleResult({
-        commitmentId: c.id,
-        asset: c.asset,
-        settlementAmount: result.settlementAmount,
-        transactionHash: result.transactionHash,
-      });
-      setAnnouncement(
-        `Commitment ${c.id} settled: ${formatAmount(result.settlementAmount)} ${c.asset} paid`,
-      );
-    } catch (err) {
-      setSettleError(err);
-      setAnnouncement(`Commitment ${c.id} was not settled.`);
-    } finally {
-      setSettlingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(c.id);
-        return next;
-      });
-    }
-  }
-
-  function handleReportProblem(c: Commitment) {
-    setDisputeError(null);
-    setDisputeDialog(c);
-  }
-
-  async function handleDisputeOpened(c: Commitment) {
-    setDisputeDialog(null);
-    setDisputeError(null);
-    try {
-      update(c.id, { status: 'disputed' });
-      setAnnouncement(`Commitment ${c.id} is now disputed — funds are frozen until resolved.`);
-      const { getDispute } = await import('@/lib/soroban/escrow');
-      const record = await getDispute(c.id, address ?? undefined);
-      if (record) {
-        setDisputeRecords((prev) => ({ ...prev, [c.id]: record }));
-      }
-    } catch (err) {
-      setDisputeError(err);
-    }
-  }
-
-  async function handlePartialExit(updated: Commitment) {
-    setPartialExitDialog(null);
-    let refreshed = updated;
-    if (address && /^\d+$/.test(updated.id)) {
-      try {
-        const { getCommitment } = await import('@/lib/soroban/read');
-        const onChain = await getCommitment(updated.id);
-        refreshed = {
-          ...updated,
-          amount: onChain.amount.toString(),
-          accrued_yield: onChain.accruedYield.toString(),
-          status: onChain.amount === 0n ? 'exited' : updated.status,
-        };
-      } catch {
-        // Keep the exact amount calculated from the successful transaction when
-        // the follow-up read is temporarily unavailable.
-      }
-    }
-    update(updated.id, refreshed);
-    setAnnouncement(`Commitment ${updated.id} partial exit confirmed`);
+    setPending(null);
+    if (exitBlocked) return;
+    await actions.earlyExit(c);
   }
 
   if (!list) return <DashboardLoading />;
 
   const target = pending ? list.find((c) => c.id === pending.id) : undefined;
-  const breakdown = target ? exitBreakdown(target, gracePeriodSeconds) : null;
+  const breakdown = target ? actions.exitBreakdown(target) : null;
 
   const live = list.filter((c) => ['active', 'matured'].includes(effectiveStatus(c)));
   const frozen = list.filter((c) => effectiveStatus(c) === 'disputed' || effectiveStatus(c) === 'violated');
@@ -796,7 +623,7 @@ export default function DashboardPage() {
                           className="btn btn-primary"
                           disabled={settlingIds.has(c.id) || settleBlocked}
                           title={settleBlocked ? COVERAGE_WARNING_MESSAGE : undefined}
-                          onClick={() => void handleSettle(c)}
+                          onClick={() => void actions.handleSettle(c)}
                         >
                           {settlingIds.has(c.id) ? 'Settling...' : 'Settle'}
                         </button>
@@ -865,7 +692,7 @@ export default function DashboardPage() {
                           disabled={exitBlocked}
                           title={exitBlocked ? exitPauseReason : undefined}
                           onClick={() => {
-                            setExitError(null);
+                            actions.clearExitError();
                             setPending({ kind: 'exit', id: c.id });
                           }}
                         >
@@ -879,13 +706,9 @@ export default function DashboardPage() {
                         {isOnChain && /^\d+$/.test(c.id) && ownerIsConnected && (
                           <button
                             className="btn btn-ghost"
-                            disabled={isActionBlocked('refund_partial', isPaused)}
-                            title={
-                              isActionBlocked('refund_partial', isPaused)
-                                ? getActionPauseReason('refund_partial', isPaused)
-                                : undefined
-                            }
-                            onClick={() => setPartialExitDialog(c)}
+                            disabled={actions.partialExitBlocked}
+                            title={actions.partialExitBlocked ? actions.partialExitPauseReason : undefined}
+                            onClick={() => actions.openPartialExit(c)}
                           >
                             Partial exit
                           </button>
@@ -896,7 +719,7 @@ export default function DashboardPage() {
                       <button
                         className="btn btn-ghost"
                         disabled={!ownerIsConnected || !address}
-                        onClick={() => handleReportProblem(c)}
+                        onClick={() => actions.openDispute(c)}
                       >
                         Report a problem
                       </button>
@@ -1006,7 +829,7 @@ export default function DashboardPage() {
                                   )}
                                 </>
                                     )
-                                  : `Exited early, ${formatAmount(exitBreakdown(c, gracePeriodSeconds).penaltyAmount)} ${c.asset} penalty paid`}
+                                  : `Exited early, ${formatAmount(actions.exitBreakdown(c).penaltyAmount)} ${c.asset} penalty paid`}
                 </p>
               </article>
             );
@@ -1095,7 +918,7 @@ export default function DashboardPage() {
             </span>
             <button
               className="btn btn-ghost btn-sm"
-              onClick={() => setExitResult(null)}
+              onClick={actions.clearExitResult}
             >
               Dismiss
             </button>
@@ -1109,7 +932,7 @@ export default function DashboardPage() {
           <button
             className="btn btn-ghost btn-sm"
             style={{ marginLeft: '10px' }}
-            onClick={() => setExitError(null)}
+            onClick={actions.clearExitError}
           >
             Dismiss
           </button>
@@ -1159,7 +982,7 @@ export default function DashboardPage() {
             </span>
             <button
               className="btn btn-ghost btn-sm"
-              onClick={() => setSettleResult(null)}
+              onClick={actions.clearSettleResult}
             >
               Dismiss
             </button>
@@ -1173,7 +996,7 @@ export default function DashboardPage() {
           <button
             className="btn btn-ghost btn-sm"
             style={{ marginLeft: '10px' }}
-            onClick={() => setSettleError(null)}
+            onClick={actions.clearSettleError}
           >
             Dismiss
           </button>
@@ -1186,7 +1009,7 @@ export default function DashboardPage() {
           <button
             className="btn btn-ghost btn-sm"
             style={{ marginLeft: '10px' }}
-            onClick={() => setDisputeError(null)}
+            onClick={actions.clearDisputeError}
           >
             Dismiss
           </button>
@@ -1197,8 +1020,8 @@ export default function DashboardPage() {
         <DisputeDialog
           open
           commitment={disputeDialog}
-          onClose={() => setDisputeDialog(null)}
-          onSuccess={handleDisputeOpened}
+          onClose={actions.closeDispute}
+          onSuccess={actions.handleDisputeOpened}
         />
       )}
 
@@ -1206,8 +1029,8 @@ export default function DashboardPage() {
         open={!!partialExitDialog}
         commitment={partialExitDialog}
         paused={isPaused}
-        onClose={() => setPartialExitDialog(null)}
-        onSuccess={handlePartialExit}
+        onClose={actions.closePartialExit}
+        onSuccess={actions.handlePartialExit}
       />
 
       <div className="row between wrap mt">

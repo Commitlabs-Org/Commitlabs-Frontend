@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import CommitmentDetailPage from '../page';
@@ -31,6 +31,24 @@ vi.mock('@/lib/soroban/escrow', async () => {
     proposeTransfer: vi.fn(),
     acceptTransfer: vi.fn(),
     cancelTransfer: vi.fn(),
+    getDispute: vi.fn(),
+    openDispute: vi.fn(),
+    settleCommitment: vi.fn(),
+    earlyExitCommitment: vi.fn(),
+    refundPartial: vi.fn(),
+  };
+});
+
+vi.mock('@/lib/protocol', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/protocol')>('@/lib/protocol');
+  const params = {
+    penalties: { safe: 200, balanced: 500, aggressive: 1000 },
+    gracePeriodSeconds: 0,
+    isFallback: true,
+  };
+  return {
+    ...actual,
+    useProtocolParams: () => ({ params, loading: false, isFallback: true, refresh: () => {} }),
   };
 });
 
@@ -69,6 +87,23 @@ describe('CommitmentDetailPage Component', () => {
     vi.mocked(escrowModule.proposeTransfer).mockResolvedValue({ transactionHash: 'hash-prop' });
     vi.mocked(escrowModule.acceptTransfer).mockResolvedValue({ transactionHash: 'hash-acc' });
     vi.mocked(escrowModule.cancelTransfer).mockResolvedValue({ transactionHash: 'hash-canc' });
+    vi.mocked(escrowModule.getDispute).mockResolvedValue(null);
+    vi.mocked(escrowModule.openDispute).mockResolvedValue({ transactionHash: 'hash-dispute' });
+    vi.mocked(escrowModule.settleCommitment).mockResolvedValue({
+      transactionHash: 'hash-settle',
+      settlementAmount: 5_250_000_000n,
+      finalStatus: 'SETTLED',
+    });
+    vi.mocked(escrowModule.earlyExitCommitment).mockResolvedValue({
+      transactionHash: 'hash-exit',
+      exitAmount: 4_850_000_000n,
+      penaltyAmount: 150_000_000n,
+      finalStatus: 'Exited',
+    });
+    vi.mocked(escrowModule.refundPartial).mockResolvedValue({
+      transactionHash: 'hash-partial',
+      refundAmount: 95_000_000n,
+    });
   });
 
   describe('ID Validation & Invalid State', () => {
@@ -471,6 +506,193 @@ describe('CommitmentDetailPage Component', () => {
       });
       expect(screen.queryByTestId('transfer-panel')).toBeNull();
       expect(screen.queryByText('Ownership Transfer')).toBeNull();
+    });
+  });
+
+  describe('Owner actions', () => {
+    const owner = Keypair.random().publicKey();
+    const stranger = Keypair.random().publicKey();
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const baseCommitment: readModule.OnChainCommitment = {
+      id: '100',
+      owner,
+      asset: 'CASSET12345678901234567890123456789012345678901234567890',
+      amount: 5_000_000_000n,
+      accruedYield: 250_000_000n,
+      risk: 'Balanced',
+      status: 'Funded',
+      maturity: BigInt(nowSeconds + 30 * 86_400),
+      penaltyBps: 300,
+      complianceScore: 92,
+      createdAt: BigInt(nowSeconds - 86_400),
+      metadata: {},
+    };
+
+    function mockCommitment(c: readModule.OnChainCommitment) {
+      vi.mocked(readModule.getCommitment).mockResolvedValue(c);
+      vi.mocked(readModule.getAttestations).mockResolvedValue([]);
+      vi.mocked(readModule.getDispute).mockResolvedValue(null);
+    }
+
+    it('hides actions for non-owner', async () => {
+      mockWalletAddress = stranger;
+      mockCommitment(baseCommitment);
+
+      render(<CommitmentDetailPage params={{ id: '100' }} />);
+      await screen.findByText('Commitment #100');
+
+      expect(screen.queryByRole('heading', { name: 'Owner actions' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Settle' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Early exit' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Partial exit' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Report a problem' })).toBeNull();
+    });
+
+    it('enables settle only after maturity', async () => {
+      mockWalletAddress = owner;
+      mockCommitment(baseCommitment);
+
+      const { unmount } = render(<CommitmentDetailPage params={{ id: '100' }} />);
+      await screen.findByRole('heading', { name: 'Owner actions' });
+
+      expect((screen.getByRole('button', { name: 'Settle' }) as HTMLButtonElement).disabled).toBe(
+        true,
+      );
+      expect(
+        (screen.getByRole('button', { name: 'Early exit' }) as HTMLButtonElement).disabled,
+      ).toBe(false);
+      expect(
+        (screen.getByRole('button', { name: 'Partial exit' }) as HTMLButtonElement).disabled,
+      ).toBe(false);
+      expect(
+        (screen.getByRole('button', { name: 'Report a problem' }) as HTMLButtonElement).disabled,
+      ).toBe(false);
+
+      unmount();
+      mockCommitment({ ...baseCommitment, maturity: BigInt(nowSeconds - 60) });
+      render(<CommitmentDetailPage params={{ id: '100' }} />);
+      await screen.findByRole('heading', { name: 'Owner actions' });
+
+      expect((screen.getByRole('button', { name: 'Settle' }) as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+      expect(
+        (screen.getByRole('button', { name: 'Early exit' }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+      expect(
+        (screen.getByRole('button', { name: 'Partial exit' }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+      expect(
+        (screen.getByRole('button', { name: 'Report a problem' }) as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+
+    it('settles, refetches and announces the result', async () => {
+      const user = userEvent.setup();
+      mockWalletAddress = owner;
+      mockCommitment({ ...baseCommitment, maturity: BigInt(nowSeconds - 60) });
+
+      render(<CommitmentDetailPage params={{ id: '100' }} />);
+      await screen.findByRole('heading', { name: 'Owner actions' });
+      expect(readModule.getCommitment).toHaveBeenCalledTimes(1);
+
+      await user.click(screen.getByRole('button', { name: 'Settle' }));
+
+      await waitFor(() =>
+        expect(escrowModule.settleCommitment).toHaveBeenCalledWith({
+          commitmentId: '100',
+          caller: owner,
+        }),
+      );
+      await waitFor(() => expect(readModule.getCommitment).toHaveBeenCalledTimes(2));
+      expect(
+        screen
+          .getAllByRole('status')
+          .some((node) =>
+            node.textContent?.includes(
+              'Commitment 100 settled: 525 CASSET12345678901234567890123456789012345678901234567890 paid',
+            ),
+          ),
+      ).toBe(true);
+    });
+
+    it('shows the early exit penalty preview and refreshes after exit', async () => {
+      const user = userEvent.setup();
+      mockWalletAddress = owner;
+      mockCommitment(baseCommitment);
+
+      render(<CommitmentDetailPage params={{ id: '100' }} />);
+      await screen.findByRole('heading', { name: 'Owner actions' });
+      await user.click(screen.getByRole('button', { name: 'Early exit' }));
+
+      const dialog = screen.getByRole('dialog', { name: 'Exit early?' });
+      expect(dialog.textContent).toContain('3%');
+      expect(dialog.textContent).toContain('15 CASSET');
+      expect(dialog.textContent).toContain('485 CASSET');
+
+      await user.click(screen.getByRole('button', { name: 'Keep commitment' }));
+      expect(screen.queryByRole('dialog', { name: 'Exit early?' })).toBeNull();
+    });
+
+    it('refetches after partial exit', async () => {
+      const user = userEvent.setup();
+      mockWalletAddress = owner;
+      mockCommitment(baseCommitment);
+
+      render(<CommitmentDetailPage params={{ id: '100' }} />);
+      await screen.findByRole('heading', { name: 'Owner actions' });
+      expect(readModule.getCommitment).toHaveBeenCalledTimes(1);
+
+      await user.click(screen.getByRole('button', { name: 'Partial exit' }));
+      const dialog = screen.getByRole('dialog', { name: 'Partial exit' });
+      await user.type(within(dialog).getByLabelText('Amount to withdraw'), '100');
+      await user.click(within(dialog).getByRole('button', { name: 'Withdraw amount' }));
+
+      await waitFor(() =>
+        expect(escrowModule.refundPartial).toHaveBeenCalledWith({
+          commitmentId: '100',
+          caller: owner,
+          amount: 1_000_000_000n,
+        }),
+      );
+      await waitFor(() => expect(readModule.getCommitment).toHaveBeenCalledTimes(3));
+      await waitFor(() =>
+        expect(
+          screen
+            .getAllByRole('status')
+            .some((node) => node.textContent?.includes('Commitment 100 partial exit confirmed')),
+        ).toBe(true),
+      );
+    });
+
+    it('opens the dispute dialog and refreshes after reporting a problem', async () => {
+      const user = userEvent.setup();
+      mockWalletAddress = owner;
+      mockCommitment(baseCommitment);
+
+      render(<CommitmentDetailPage params={{ id: '100' }} />);
+      await screen.findByRole('heading', { name: 'Owner actions' });
+      await user.click(screen.getByRole('button', { name: 'Report a problem' }));
+
+      const dialog = screen.getByRole('dialog', { name: 'Report a problem' });
+      await user.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'payout mismatch');
+      await user.click(within(dialog).getByRole('button', { name: 'Report problem' }));
+
+      await waitFor(() =>
+        expect(escrowModule.openDispute).toHaveBeenCalledWith({
+          commitmentId: '100',
+          caller: owner,
+          reason: 'payout mismatch',
+        }),
+      );
+      await waitFor(() => expect(readModule.getCommitment).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(
+          screen
+            .getAllByRole('status')
+            .some((node) => node.textContent?.includes('Commitment 100 is now disputed')),
+        ).toBe(true),
+      );
     });
   });
 });
