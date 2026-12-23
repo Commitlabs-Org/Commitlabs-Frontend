@@ -401,9 +401,14 @@ export async function getCommitment(
   return normalizeCommitment(raw);
 }
 
+/** Default page size for `getAttestationsPage` / the detail page. */
+export const ATTESTATION_PAGE_SIZE = 20;
+
 /**
  * Reads historical compliance attestations for a commitment.
- * Returns array sorted newest first.
+ * Returns array sorted newest first. Kept for compatibility: the contract
+ * returns at most `MAX_ATTESTATIONS_STORED` (64) records; use
+ * `getAttestationsPage` + `getAttestationCount` for pagination.
  */
 export async function getAttestations(
   id: string | bigint,
@@ -416,6 +421,52 @@ export async function getAttestations(
   const values: unknown[] = Array.isArray(raw) ? raw : [];
   const list: OnChainAttestation[] = values.map(normalizeAttestation);
   return list.sort((a, b) => (b.timestamp > a.timestamp ? 1 : b.timestamp < a.timestamp ? -1 : 0));
+}
+
+/**
+ * Reads a page of attestation history using the contract's paged getter.
+ *
+ * Records are returned newest-first (start = 0 is the newest stored record).
+ * The contract caps `limit` at `MAX_ATTESTATIONS_PAGE_LIMIT` (64).
+ */
+export async function getAttestationsPage(
+  id: string | bigint,
+  start: number,
+  limit: number = ATTESTATION_PAGE_SIZE,
+  optionsOrServer?: ReadOptions | SimulationServer,
+  contractId?: string,
+): Promise<OnChainAttestation[]> {
+  const u64Val = BigInt(id);
+  const startVal = Math.max(0, Math.floor(start));
+  const limitVal = Math.max(0, Math.floor(limit));
+  const args = [
+    nativeToScVal(u64Val, { type: 'u64' }),
+    nativeToScVal(startVal, { type: 'u32' }),
+    nativeToScVal(limitVal, { type: 'u32' }),
+  ];
+  const raw = await simulateEscrowRead('get_attestations_page', args, optionsOrServer, contractId);
+  const values: unknown[] = Array.isArray(raw) ? raw : [];
+  return values.map(normalizeAttestation);
+}
+
+/**
+ * Reads the lifetime total number of attestations recorded for a commitment.
+ * This total includes records dropped from the contract's bounded ring buffer.
+ */
+export async function getAttestationCount(
+  id: string | bigint,
+  optionsOrServer?: ReadOptions | SimulationServer,
+  contractId?: string,
+): Promise<number> {
+  const u64Val = BigInt(id);
+  const scVal = nativeToScVal(u64Val, { type: 'u64' });
+  const raw = await simulateEscrowRead(
+    'get_attestation_count',
+    [scVal],
+    optionsOrServer,
+    contractId,
+  );
+  return Number(raw ?? 0);
 }
 
 /**
@@ -457,5 +508,6 @@ export function formatAbsoluteTime(timestampSeconds: bigint | number): string {
   const date = new Date(Number(timestampSeconds) * 1000);
   return date.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
 }
+
 
 

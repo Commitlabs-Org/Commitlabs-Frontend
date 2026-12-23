@@ -59,6 +59,16 @@ const MAX_USER_COMMITMENTS_READ: u32 = 100;
 /// Maximum number of owner commitment ids returned by a single paginated read.
 const MAX_OWNER_COMMITMENTS_PAGE_LIMIT: u32 = 100;
 
+/// Maximum number of attestation records retained per commitment.
+///
+/// The stored history acts as a ring buffer: once this many records exist the
+/// oldest record is dropped before the newest one is appended. Lifetime totals
+/// remain available through `get_attestation_count`.
+pub const MAX_ATTESTATIONS_STORED: u32 = 64;
+
+/// Maximum number of attestation records returned by a single paginated read.
+pub const MAX_ATTESTATIONS_PAGE_LIMIT: u32 = 64;
+
 /// Estimated seconds per ledger closure (Soroban mainnet average ~5s).
 const ESTIMATED_LEDGER_SECONDS: u64 = 5;
 /// Additional ledger buffer added to persistence TTL beyond commitment maturity.
@@ -92,8 +102,12 @@ pub enum DataKey {
     Reserved(u64),
     /// Contract pause flag used to halt write operations and for emergency halts.
     Paused,
-    /// Historical attestation records keyed by commitment id.
+    /// Historical attestation records keyed by commitment id (bounded ring
+    /// buffer, oldest first).
     Attestations(u64),
+    /// Lifetime total number of attestations recorded per commitment id (never
+    /// decremented when the ring buffer drops old records).
+    AttestationCount(u64),
     /// Dispute record for a commitment, keyed by commitment id.
     Dispute(u64),
     /// Default penalty in basis points for each RiskProfile.
@@ -1318,6 +1332,13 @@ impl EscrowContract {
             .get(&DataKey::Attestations(commitment_id))
             .unwrap_or_else(|| Vec::new(&env));
 
+        // Ring buffer: drop the oldest record(s) so the stored history never
+        // exceeds `MAX_ATTESTATIONS_STORED`. The loop also drains any legacy
+        // over-cap history in one write.
+        while attestations.len() >= MAX_ATTESTATIONS_STORED {
+            attestations.pop_front();
+        }
+
         attestations.push_back(AttestationRecord {
             attestor: attestor.clone(),
             compliance_score: score,
@@ -1327,6 +1348,16 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .set(&DataKey::Attestations(commitment_id), &attestations);
+
+        let count_key = DataKey::AttestationCount(commitment_id);
+        let count: u64 = env
+            .storage()
+            .persistent()
+            .get(&count_key)
+            .unwrap_or(0);
+        env.storage()
+            .persistent()
+            .set(&count_key, &count.saturating_add(1));
 
         env.events().publish(
             (Symbol::new(&env, "record_attestation"), attestor),
@@ -1501,12 +1532,60 @@ impl EscrowContract {
             .get(&DataKey::PendingOwner(commitment_id))
     }
 
-    /// Return the attestation history for a commitment id.
+    /// Return the stored attestation history for a commitment id.
+    ///
+    /// Returns at most `MAX_ATTESTATIONS_STORED` records in chronological order
+    /// (oldest first, newest last). Kept for ABI compatibility; new callers
+    /// that render history should use `get_attestations_page` (newest first)
+    /// together with `get_attestation_count` for the lifetime total.
     pub fn get_attestations(env: Env, commitment_id: u64) -> Vec<AttestationRecord> {
         env.storage()
             .persistent()
             .get(&DataKey::Attestations(commitment_id))
             .unwrap_or_else(|| Vec::new(&env))
+    }
+
+    /// Return the lifetime total number of attestations ever recorded for a
+    /// commitment id, including records dropped from the bounded ring buffer.
+    pub fn get_attestation_count(env: Env, commitment_id: u64) -> u64 {
+        env.storage()
+            .persistent()
+            .get(&DataKey::AttestationCount(commitment_id))
+            .unwrap_or(0)
+    }
+
+    /// Return a bounded page of attestation history, **newest first**.
+    ///
+    /// `start` is the zero-based offset into the newest-first view (0 = newest
+    /// stored record). `limit` is capped at `MAX_ATTESTATIONS_PAGE_LIMIT`, the
+    /// same way `owner_commitment_ids_page` caps its limit. Out-of-range starts
+    /// and zero limits return an empty vector.
+    pub fn get_attestations_page(
+        env: Env,
+        commitment_id: u64,
+        start: u32,
+        limit: u32,
+    ) -> Vec<AttestationRecord> {
+        let attestations = Self::get_attestations(env.clone(), commitment_id);
+        let capped_limit = limit.min(MAX_ATTESTATIONS_PAGE_LIMIT);
+        let mut page = Vec::new(&env);
+        let total = attestations.len();
+
+        if capped_limit == 0 || start >= total {
+            return page;
+        }
+
+        let take = capped_limit.min(total - start);
+        let mut offset = 0u32;
+        while offset < take {
+            // Stored order is oldest -> newest, so the newest-first index
+            // `start + offset` maps to `total - 1 - (start + offset)`.
+            let index = total - 1 - start - offset;
+            page.push_back(attestations.get(index).unwrap());
+            offset += 1;
+        }
+
+        page
     }
 
     /// Return full commitment records for a user (bounded).
@@ -2048,3 +2127,4 @@ mod test_attestation;
 mod test_penalty_math;
 #[cfg(test)]
 mod test_golden_math;
+

@@ -40,6 +40,8 @@ vi.mock('@/lib/soroban/read', async () => {
     ...actual,
     getCommitment: vi.fn(),
     getAttestations: vi.fn(),
+    getAttestationsPage: vi.fn(),
+    getAttestationCount: vi.fn(),
     getDispute: vi.fn(),
   };
 });
@@ -69,6 +71,17 @@ describe('CommitmentDetailPage Component', () => {
     vi.mocked(escrowModule.proposeTransfer).mockResolvedValue({ transactionHash: 'hash-prop' });
     vi.mocked(escrowModule.acceptTransfer).mockResolvedValue({ transactionHash: 'hash-acc' });
     vi.mocked(escrowModule.cancelTransfer).mockResolvedValue({ transactionHash: 'hash-canc' });
+
+    // Default paged reads derive from the legacy getAttestations mock so tests
+    // that only stub getAttestations keep exercising the rendered list.
+    vi.mocked(readModule.getAttestationsPage).mockImplementation(async (id, start, limit) => {
+      const all = (await vi.mocked(readModule.getAttestations)(id)) ?? [];
+      return all.slice(start, start + limit);
+    });
+    vi.mocked(readModule.getAttestationCount).mockImplementation(async (id) => {
+      const all = (await vi.mocked(readModule.getAttestations)(id)) ?? [];
+      return all.length;
+    });
   });
 
   describe('ID Validation & Invalid State', () => {
@@ -224,6 +237,42 @@ describe('CommitmentDetailPage Component', () => {
 
       // When no dispute, Dispute section should NOT be in the document
       expect(screen.queryByText('Active Dispute')).toBeNull();
+    });
+
+    it('shows "Showing N of TOTAL" and loads more attestations from the paged getter', async () => {
+      const user = userEvent.setup();
+      const makeAttestation = (i: number): readModule.OnChainAttestation => ({
+        attestor: `GATTESTOR${String(i).padStart(48, '1')}`,
+        complianceScore: 80 + (i % 21),
+        timestamp: 1733500000n + BigInt(i),
+      });
+      const firstPage = Array.from({ length: 20 }, (_, i) => makeAttestation(i));
+      const secondPage = Array.from({ length: 5 }, (_, i) => makeAttestation(20 + i));
+
+      vi.mocked(readModule.getCommitment).mockResolvedValue(mockCommitment);
+      vi.mocked(readModule.getAttestations).mockResolvedValue([]);
+      vi.mocked(readModule.getDispute).mockResolvedValue(null);
+      vi.mocked(readModule.getAttestationsPage)
+        .mockResolvedValueOnce(firstPage)
+        .mockResolvedValueOnce(secondPage);
+      vi.mocked(readModule.getAttestationCount).mockResolvedValue(25);
+
+      render(<CommitmentDetailPage params={{ id: '0' }} />);
+
+      await waitFor(() => {
+        expect(screen.getByText('Showing 20 of 25 attestations')).toBeTruthy();
+      });
+      expect(readModule.getAttestationsPage).toHaveBeenCalledWith('0', 0, 20);
+      expect(readModule.getAttestationCount).toHaveBeenCalledWith('0');
+
+      const loadMore = screen.getByRole('button', { name: /load more/i });
+      await user.click(loadMore);
+
+      await waitFor(() => {
+        expect(screen.getByText('Showing 25 of 25 attestations')).toBeTruthy();
+      });
+      expect(readModule.getAttestationsPage).toHaveBeenLastCalledWith('0', 20, 20);
+      expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
     });
 
     it('renders Dispute section when dispute is Some', async () => {
@@ -474,3 +523,4 @@ describe('CommitmentDetailPage Component', () => {
     });
   });
 });
+
