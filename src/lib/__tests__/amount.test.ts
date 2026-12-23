@@ -237,6 +237,31 @@ describe('partial exit math', () => {
         penalty: 20_000_000n,
         refund: 980_000_000n,
         remaining: 0n,
+        remainingYield: 0n,
+      },
+    });
+  });
+
+  it('pro-rates accrued yield and waives the penalty inside the grace period', () => {
+    const principal = 20_000_000n;
+    const accruedYield = 82_191n;
+    expect(partialExitBreakdown(principal, 10_000_000n, 500, accruedYield, false)).toEqual({
+      ok: true,
+      value: {
+        principal,
+        withdrawal: 10_000_000n,
+        penalty: 500_000n,
+        refund: 9_500_000n,
+        remaining: 10_000_000n,
+        remainingYield: 41_095n,
+      },
+    });
+    expect(partialExitBreakdown(principal, 10_000_000n, 500, accruedYield, true)).toMatchObject({
+      ok: true,
+      value: {
+        penalty: 0n,
+        refund: 10_000_000n,
+        remainingYield: 41_095n,
       },
     });
   });

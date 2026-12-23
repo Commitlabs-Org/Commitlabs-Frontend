@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { signTransaction } from '@stellar/freighter-api';
 import { parseAmount } from '@/lib/amount';
 import { EscrowErrorCode, TxError } from '@/lib/soroban/errors';
 import { RISK_PROFILES } from '@/lib/soroban/escrow-client';
@@ -11,7 +12,17 @@ const mockGetEscrowClient = vi.fn((..._args: unknown[]) => ({
 }));
 
 vi.mock('@stellar/freighter-api', () => ({
-  signTransaction: vi.fn(),
+  getAddress: vi.fn().mockResolvedValue({
+    address: 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H',
+  }),
+  getNetwork: vi.fn().mockResolvedValue({
+    network: 'TESTNET',
+    networkPassphrase: 'Test SDF Network ; September 2015',
+  }),
+  signTransaction: vi.fn().mockResolvedValue({
+    signedTxXdr: 'signed-xdr',
+    signerAddress: 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H',
+  }),
 }));
 
 vi.mock('@/lib/soroban/escrow-client', async (importOriginal) => {
@@ -190,6 +201,42 @@ describe('createAndFundCommitment', () => {
     expect(result.createTxHash).toBe(CREATE_HASH);
     expect(result.error).toBeInstanceOf(TxError);
     expect(result.error.kind).toBe('rejected');
+  });
+
+  it('passes a default signer that uses the upgraded Freighter signTransaction shape', async () => {
+    mockCreateCommitment.mockResolvedValue({
+      signAndSend: vi.fn().mockResolvedValue({
+        result: okResult(7n),
+        sendTransactionResponse: { hash: CREATE_HASH },
+      }),
+    });
+    mockFundEscrow.mockResolvedValue({
+      signAndSend: vi.fn().mockResolvedValue({
+        result: okResult(undefined),
+        sendTransactionResponse: { hash: FUND_HASH },
+      }),
+    });
+
+    await createAndFundCommitment({
+      owner: OWNER,
+      asset: 'XLM',
+      amount: 10000000n,
+      risk: 'balanced',
+      days: 30,
+      penaltyBps: 500,
+    });
+
+    const clientOptions = mockGetEscrowClient.mock.calls[0][0] as {
+      signTransaction?: (xdr: string, opts?: { networkPassphrase?: string }) => Promise<unknown>;
+    };
+    await expect(
+      clientOptions.signTransaction!('unsigned-xdr', {
+        networkPassphrase: 'Test SDF Network ; September 2015',
+      }),
+    ).resolves.toBe('signed-xdr');
+    expect(vi.mocked(signTransaction)).toHaveBeenCalledWith('unsigned-xdr', {
+      networkPassphrase: 'Test SDF Network ; September 2015',
+    });
   });
 
   it('retries funding an existing commitment via fundCommitment', async () => {

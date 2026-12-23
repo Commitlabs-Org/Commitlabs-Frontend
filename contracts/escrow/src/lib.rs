@@ -52,9 +52,20 @@ pub const MIN_PARTIAL_WITHDRAWAL: i128 = 10_000_000;
 /// Minimum principal that must remain in a commitment after `refund_partial` unless fully withdrawn (10_000_000 = 1 XLM at 7 decimals).
 pub const MIN_REMAINING_PRINCIPAL: i128 = 10_000_000;
 
+/// Maximum byte length of a dispute reason string.
+/// Matches `MAX_DISPUTE_REASON` in `src/lib/soroban/dispute.ts`.
+pub const MAX_DISPUTE_REASON_BYTES: u32 = 1000;
+
 /// Bound full-record owner reads so a single query does not exceed Soroban
 /// simulation/result size limits.
 const MAX_USER_COMMITMENTS_READ: u32 = 100;
+
+/// Maximum number of full `Commitment` records returned by a single paginated
+/// `get_user_commitments_page` read. Capped at 25 because each `Commitment`
+/// includes two `Address`es, `i128`/`u64` fields, enums, and a metadata `Map`;
+/// 25 records stay comfortably within Soroban's simulation return-size and
+/// instruction/read-entry budgets while cutting dashboard RPC calls by 25x.
+pub const MAX_USER_COMMITMENTS_PAGE_LIMIT: u32 = 25;
 
 /// Maximum number of owner commitment ids returned by a single paginated read.
 const MAX_OWNER_COMMITMENTS_PAGE_LIMIT: u32 = 100;
@@ -260,6 +271,8 @@ pub enum Error {
     TransferExpired = 21,
     /// Partial withdrawal amount or remaining principal is below minimum threshold.
     BelowMinimum = 22,
+    /// Dispute reason exceeds `MAX_DISPUTE_REASON_BYTES`.
+    ReasonTooLong = 23,
 }
 
 /// Result of an early exit commitment.
@@ -1027,22 +1040,35 @@ impl EscrowContract {
             return Err(Error::InvalidAmount);
         }
 
-        let remaining = c.amount.checked_sub(amount).ok_or(Error::InvalidAmount)?;
+        let original_amount = c.amount;
+        let remaining = original_amount
+            .checked_sub(amount)
+            .ok_or(Error::InvalidAmount)?;
         if remaining > 0
             && (amount < MIN_PARTIAL_WITHDRAWAL || remaining < MIN_REMAINING_PRINCIPAL)
         {
             return Err(Error::BelowMinimum);
         }
 
-        let (penalty, refund_amount) = Self::penalty_for(amount, c.penalty_bps)?;
+        let new_yield = Self::prorated_yield(c.accrued_yield, remaining, original_amount)?;
+        let released_yield = c
+            .accrued_yield
+            .checked_sub(new_yield)
+            .ok_or(Error::InvalidAmount)?;
+
+        let (penalty, refund_amount) = if Self::is_within_grace_period(&env, &c) {
+            (0, amount)
+        } else {
+            Self::penalty_for(amount, c.penalty_bps)?
+        };
+
         c.amount = remaining;
+        c.accrued_yield = new_yield;
+        Self::release_partial_reservation(&env, commitment_id, released_yield)?;
         if remaining == 0 {
             Self::clear_pending_ownership(&env, commitment_id);
+            Self::clear_yield_reserved(&env, commitment_id);
             c.status = EscrowStatus::Refunded;
-            // The reservation covers the whole original principal; a partial
-            // refund keeps it in place and it is released only on full exit, so
-            // the pool stays solvent (over-reserved, never under-reserved).
-            Self::release_reservation(&env, commitment_id, c.accrued_yield)?;
         }
 
         Self::save(&env, &c);
@@ -1061,7 +1087,13 @@ impl EscrowContract {
 
         env.events().publish(
             (Symbol::new(&env, "refund_partial"), c.owner.clone()),
-            (commitment_id, refund_amount, penalty, remaining),
+            (
+                commitment_id,
+                refund_amount,
+                penalty,
+                remaining,
+                c.accrued_yield,
+            ),
         );
         Ok(refund_amount)
     }
@@ -1088,18 +1120,34 @@ impl EscrowContract {
         })
     }
 
-    /// Flag a funded commitment as disputed, freezing release/refund until an
-    /// admin resolves it.
+    /// Flag a funded commitment as disputed with `DisputeReason::Other`,
+    /// freezing release/refund until an admin resolves it. Kept for ABI
+    /// compatibility; delegates to `dispute_with_category`.
     pub fn dispute(
         env: Env,
         commitment_id: u64,
         caller: Address,
         reason: String,
     ) -> Result<(), Error> {
+        Self::dispute_with_category(env, commitment_id, caller, DisputeReason::Other, reason)
+    }
+
+    /// Flag a funded commitment as disputed with an explicit `DisputeReason`
+    /// category, freezing release/refund until an admin resolves it.
+    pub fn dispute_with_category(
+        env: Env,
+        commitment_id: u64,
+        caller: Address,
+        category: DisputeReason,
+        reason: String,
+    ) -> Result<(), Error> {
         Self::require_init(&env)?;
         Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
         caller.require_auth();
+        if reason.len() > MAX_DISPUTE_REASON_BYTES {
+            return Err(Error::ReasonTooLong);
+        }
         let mut c = Self::load(&env, commitment_id)?;
 
         let admin: Address = env
@@ -1114,11 +1162,10 @@ impl EscrowContract {
             return Err(Error::InvalidState);
         }
 
-        let reason_category = Self::categorize_dispute_reason(&reason);
         let now = env.ledger().timestamp();
 
         let dispute_record = DisputeRecord {
-            reason_category,
+            reason_category: category,
             reason_text: reason.clone(),
             disputed_at: now,
             disputed_by: caller.clone(),
@@ -1142,7 +1189,7 @@ impl EscrowContract {
                 asset: c.asset.clone(),
                 amount: c.amount,
                 risk: c.risk,
-                reason_category,
+                reason_category: category,
                 reason_text: reason,
                 disputed_by: caller,
             },
@@ -1572,6 +1619,43 @@ impl EscrowContract {
         commitments
     }
 
+    /// Return a paginated slice of full commitment records owned by `owner`.
+    ///
+    /// `limit` is capped at `MAX_USER_COMMITMENTS_PAGE_LIMIT` (25) to stay
+    /// within Soroban simulation return-size and read-entry limits. Any indexed
+    /// commitment id whose persistent record is missing is skipped instead of
+    /// panicking.
+    pub fn get_user_commitments_page(
+        env: Env,
+        owner: Address,
+        start: u32,
+        limit: u32,
+    ) -> Vec<Commitment> {
+        let ids = Self::owner_commitment_ids(&env, owner);
+        let capped_limit = limit.min(MAX_USER_COMMITMENTS_PAGE_LIMIT);
+        let mut commitments = Vec::new(&env);
+
+        if capped_limit == 0 || start >= ids.len() {
+            return commitments;
+        }
+
+        let end = start.saturating_add(capped_limit).min(ids.len());
+        let mut index = start;
+        while index < end {
+            let commitment_id = ids.get(index).unwrap();
+            if let Some(commitment) = env
+                .storage()
+                .persistent()
+                .get(&DataKey::Commitment(commitment_id))
+            {
+                commitments.push_back(commitment);
+            }
+            index += 1;
+        }
+
+        commitments
+    }
+
     /// Return the first bounded page of commitment ids owned by an address.
     pub fn get_user_commitment_ids(env: Env, owner: Address) -> Vec<u64> {
         Self::owner_commitment_ids_page(&env, owner, 0, MAX_OWNER_COMMITMENTS_PAGE_LIMIT)
@@ -1765,6 +1849,23 @@ impl EscrowContract {
             .ok_or(Error::InvalidAmount)?;
 
         Ok((penalty, refund))
+    }
+
+    /// Pro-rate promised yield to the remaining principal, rounding down.
+    fn prorated_yield(
+        yield_: i128,
+        remaining: i128,
+        original_amount: i128,
+    ) -> Result<i128, Error> {
+        if original_amount <= 0 || remaining < 0 || remaining > original_amount || yield_ < 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let product = yield_
+            .checked_mul(remaining)
+            .ok_or(Error::InvalidAmount)?;
+        product
+            .checked_div(original_amount)
+            .ok_or(Error::InvalidAmount)
     }
 
     fn get_default_penalty_internal(env: &Env, risk: RiskProfile) -> Result<u32, Error> {
@@ -2051,6 +2152,31 @@ impl EscrowContract {
         Ok(())
     }
 
+    /// Release part of a commitment's reservation after a partial refund while
+    /// keeping the remaining yield reserved. No-op for commitments that were
+    /// never reserved (funded before reservation accounting existed).
+    fn release_partial_reservation(
+        env: &Env,
+        commitment_id: u64,
+        amount: i128,
+    ) -> Result<(), Error> {
+        if amount < 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if !Self::is_yield_reserved(env, commitment_id) {
+            return Ok(());
+        }
+        let reserved = Self::reserved_yield(env);
+        let next = reserved
+            .checked_sub(amount)
+            .ok_or(Error::ReservedYieldInvariant)?;
+        if next < 0 {
+            return Err(Error::ReservedYieldInvariant);
+        }
+        Self::set_reserved_yield(env, next);
+        Ok(())
+    }
+
     /// Drop a commitment's reservation without touching the pool balance. Used
     /// on any exit that forfeits yield. No-op for commitments that were never
     /// reserved (funded before reservation accounting existed).
@@ -2076,11 +2202,6 @@ impl EscrowContract {
             .expect("token not configured");
         soroban_sdk::token::Client::new(env, &token)
     }
-
-    /// Categorize a free-form dispute reason string into a `DisputeReason` enum.
-    fn categorize_dispute_reason(_reason: &String) -> DisputeReason {
-        DisputeReason::Other
-    }
 }
 
 #[cfg(test)]
@@ -2099,5 +2220,13 @@ mod test_attestation;
 mod test_penalty_math;
 #[cfg(test)]
 mod test_golden_math;
+#[cfg(test)]
+mod test_reads;
+#[cfg(test)]
+mod test_reads;
+#[cfg(test)]
+mod test_dispute;
+#[cfg(test)]
+mod test_owner_reads;
 #[cfg(test)]
 mod test_ttl;

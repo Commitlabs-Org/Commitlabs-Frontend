@@ -11,9 +11,20 @@ import { TxError } from '@/lib/soroban/errors';
 import type { Commitment } from '@/lib/commitments';
 
 vi.mock('@stellar/freighter-api', () => ({
-  isConnected: vi.fn().mockResolvedValue(true),
-  getPublicKey: vi.fn().mockResolvedValue('GCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHP'),
-  signTransaction: vi.fn().mockResolvedValue('signed-xdr'),
+  requestAccess: vi.fn().mockResolvedValue({
+    address: 'GCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHP',
+  }),
+  getAddress: vi.fn().mockResolvedValue({
+    address: 'GCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHP',
+  }),
+  getNetwork: vi.fn().mockResolvedValue({
+    network: 'TESTNET',
+    networkPassphrase: 'Test SDF Network ; September 2015',
+  }),
+  signTransaction: vi.fn().mockResolvedValue({
+    signedTxXdr: 'signed-xdr',
+    signerAddress: 'GCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHP',
+  }),
 }));
 
 vi.mock('@/components/WalletProvider', () => ({

@@ -291,12 +291,56 @@ fn partial_refund_keeps_reservation_until_full_exit() {
     ctx.client.fund_escrow(&id);
     let accrued_yield = ctx.client.get_commitment(&id).accrued_yield;
 
-    // Partial exits meet minimums and keep the full reservation: over-reserved, never under.
+    // Partial exits release the pro-rated portion of the reservation.
     ctx.client.refund_partial(&id, &10_000_000);
-    assert_status(&ctx, pool_deposit, accrued_yield);
+    let remaining_yield = accrued_yield * 10_000_000 / 20_000_000;
+    assert_eq!(ctx.client.get_commitment(&id).accrued_yield, remaining_yield);
+    assert_status(&ctx, pool_deposit, remaining_yield);
 
     ctx.client.refund_partial(&id, &10_000_000);
+    assert_eq!(ctx.client.get_commitment(&id).accrued_yield, 0);
     assert_status(&ctx, pool_deposit, 0);
+}
+
+#[test]
+fn partial_refund_in_grace_waives_penalty_and_prorates_reservation() {
+    let env = Env::default();
+    let ctx = setup(&env);
+    let pool_deposit = 1_000_000;
+    ctx.client.deposit_yield_pool(&pool_deposit);
+
+    let id = create_commitment(&ctx, 50_000_000, RiskProfile::Safe, DURATION_DAYS, 500);
+    ctx.client.fund_escrow(&id);
+    let accrued_yield = ctx.client.get_commitment(&id).accrued_yield;
+    ctx.client.set_grace_period(&3600u64);
+    let maturity = maturity_of(&ctx, id);
+    set_time(&ctx, maturity - 100);
+
+    ctx.client.refund_partial(&id, &20_000_000);
+    let expected_yield = accrued_yield * 30_000_000 / 50_000_000;
+    let c = ctx.client.get_commitment(&id);
+    assert_eq!(c.amount, 30_000_000);
+    assert_eq!(c.accrued_yield, expected_yield);
+    assert_status(&ctx, pool_deposit, expected_yield);
+}
+
+#[test]
+fn release_after_partial_consumes_prorated_reservation() {
+    let env = Env::default();
+    let ctx = setup(&env);
+    let pool_deposit = 1_000_000;
+    ctx.client.deposit_yield_pool(&pool_deposit);
+
+    let id = create_commitment(&ctx, 50_000_000, RiskProfile::Safe, DURATION_DAYS, 500);
+    ctx.client.fund_escrow(&id);
+    let accrued_yield = ctx.client.get_commitment(&id).accrued_yield;
+    ctx.client.refund_partial(&id, &20_000_000);
+    let expected_yield = accrued_yield * 30_000_000 / 50_000_000;
+
+    set_matured(&ctx, id);
+    let payout = ctx.client.release(&id, &ctx.owner);
+    assert_eq!(payout, 30_000_000 + expected_yield);
+    assert_status(&ctx, pool_deposit - expected_yield, 0);
 }
 
 #[test]
