@@ -659,7 +659,6 @@ fn token_balances_unchanged_during_transfer_flow() {
     let new_owner = Address::generate(&env);
 
     let token_client = soroban_sdk::token::Client::new(&env, &token);
-    let token_admin_client = soroban_sdk::token::StellarAssetClient::new(&env, &token);
 
     let commitment_id = create_funded_commitment(&env, &client, &owner, &admin, &token);
 

@@ -141,7 +141,6 @@ struct TestFixture<'a> {
     client: EscrowContractClient<'a>,
     sac: StellarAssetClient<'a>,
     token: Address,
-    admin: Address,
     owner: Address,
     fee_recipient: Address,
 }
@@ -172,7 +171,6 @@ impl<'a> TestFixture<'a> {
             client,
             sac,
             token,
-            admin,
             owner,
             fee_recipient,
         }
