@@ -674,3 +674,100 @@ fn token_balances_unchanged_during_transfer_flow() {
     assert_eq!(new_owner_balance_before, new_owner_balance_after_accept);
     assert_eq!(contract_balance_before, contract_balance_after_accept);
 }
+
+#[test]
+fn incoming_index_tracks_offer() {
+    let (env, client, admin, _fee_recipient, token) = setup();
+    let owner = Address::generate(&env);
+    let recipient = Address::generate(&env);
+
+    let id1 = create_funded_commitment(&env, &client, &owner, &admin, &token);
+    let id2 = create_funded_commitment(&env, &client, &owner, &admin, &token);
+
+    assert_eq!(client.get_incoming_transfers(&recipient, &0, &10).len(), 0);
+
+    client.transfer_ownership(&id1, &recipient);
+    client.transfer_ownership(&id2, &recipient);
+
+    let all = client.get_incoming_transfers(&recipient, &0, &10);
+    assert_eq!(all.len(), 2);
+    assert_eq!(all.get(0), Some(id1));
+    assert_eq!(all.get(1), Some(id2));
+
+    let page1 = client.get_incoming_transfers(&recipient, &0, &1);
+    assert_eq!(page1.len(), 1);
+    assert_eq!(page1.get(0), Some(id1));
+
+    let page2 = client.get_incoming_transfers(&recipient, &1, &1);
+    assert_eq!(page2.len(), 1);
+    assert_eq!(page2.get(0), Some(id2));
+
+    let page3 = client.get_incoming_transfers(&recipient, &2, &1);
+    assert_eq!(page3.len(), 0);
+}
+
+#[test]
+fn replacing_offer_moves_index() {
+    let (env, client, admin, _fee_recipient, token) = setup();
+    let owner = Address::generate(&env);
+    let recipient_a = Address::generate(&env);
+    let recipient_b = Address::generate(&env);
+
+    let commitment_id = create_funded_commitment(&env, &client, &owner, &admin, &token);
+
+    client.transfer_ownership(&commitment_id, &recipient_a);
+    assert_eq!(client.get_incoming_transfers(&recipient_a, &0, &10).len(), 1);
+    assert_eq!(client.get_incoming_transfers(&recipient_b, &0, &10).len(), 0);
+
+    // Replace offer with recipient_b
+    client.transfer_ownership(&commitment_id, &recipient_b);
+    assert_eq!(client.get_incoming_transfers(&recipient_a, &0, &10).len(), 0);
+    let b_offers = client.get_incoming_transfers(&recipient_b, &0, &10);
+    assert_eq!(b_offers.len(), 1);
+    assert_eq!(b_offers.get(0), Some(commitment_id));
+
+    // Re-offering to the same recipient does not duplicate the entry
+    client.transfer_ownership(&commitment_id, &recipient_b);
+    assert_eq!(client.get_incoming_transfers(&recipient_b, &0, &10).len(), 1);
+}
+
+#[test]
+fn accept_and_cancel_clear_index() {
+    let (env, client, admin, _fee_recipient, token) = setup();
+    let owner = Address::generate(&env);
+    let recipient = Address::generate(&env);
+
+    let id_accept = create_funded_commitment(&env, &client, &owner, &admin, &token);
+    let id_cancel = create_funded_commitment(&env, &client, &owner, &admin, &token);
+
+    client.transfer_ownership(&id_accept, &recipient);
+    client.transfer_ownership(&id_cancel, &recipient);
+    assert_eq!(client.get_incoming_transfers(&recipient, &0, &10).len(), 2);
+
+    // Accept clears id_accept from index
+    client.accept_ownership(&id_accept);
+    let remaining = client.get_incoming_transfers(&recipient, &0, &10);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining.get(0), Some(id_cancel));
+
+    // Cancel clears id_cancel from index
+    client.cancel_ownership_transfer(&id_cancel);
+    assert_eq!(client.get_incoming_transfers(&recipient, &0, &10).len(), 0);
+}
+
+#[test]
+fn expired_offer_not_listed() {
+    let (env, client, admin, _fee_recipient, token) = setup();
+    let owner = Address::generate(&env);
+    let recipient = Address::generate(&env);
+
+    let commitment_id = create_funded_commitment(&env, &client, &owner, &admin, &token);
+    client.transfer_ownership(&commitment_id, &recipient);
+    assert_eq!(client.get_incoming_transfers(&recipient, &0, &10).len(), 1);
+
+    // Advance past TRANSFER_EXPIRY_SECONDS (7 days)
+    let now = env.ledger().timestamp();
+    env.ledger().set_timestamp(now + crate::TRANSFER_EXPIRY_SECONDS + 1);
+
+    assert_eq!(client.get_incoming_transfers(&recipient, &0, &10).len(), 0);
+}

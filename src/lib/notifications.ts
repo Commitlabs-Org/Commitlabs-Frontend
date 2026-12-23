@@ -1,7 +1,12 @@
 import { effectiveStatus, maturityOf, type Commitment } from './commitments';
 import { isStorageAvailable, readRaw, subscribeStorage, writeRaw } from './storage';
 
-export type NotificationKind = 'maturity' | 'dispute' | 'violation' | 'protocol';
+export type NotificationKind = 'maturity' | 'dispute' | 'violation' | 'protocol' | 'transfer';
+
+export interface IncomingOfferLike {
+  id: string;
+  expiresAt: Date | number;
+}
 
 export interface AppNotification {
   id: string; // e.g. "maturity:<id>", "dispute:<id>", "violated:<id>", "protocol:paused"
@@ -29,6 +34,7 @@ export function deriveNotifications(
   commitments: Commitment[] = [],
   status?: ProtocolStatusLike | null,
   now = Date.now(),
+  incomingOffers: IncomingOfferLike[] = [],
 ): AppNotification[] {
   const result: AppNotification[] = [];
   const seenIds = new Set<string>();
@@ -102,6 +108,25 @@ export function deriveNotifications(
         message: 'Escrow operations are temporarily paused by the operator.',
         timestamp: now,
         link: '#paused-banner',
+      });
+    }
+  }
+
+  // 3. Incoming ownership transfer offers
+  for (const offer of incomingOffers) {
+    const expiresMs = offer.expiresAt instanceof Date ? offer.expiresAt.getTime() : offer.expiresAt;
+    if (expiresMs <= now) continue;
+    const id = `transfer:${offer.id}`;
+    if (!seenIds.has(id)) {
+      seenIds.add(id);
+      result.push({
+        id,
+        kind: 'transfer',
+        title: `Incoming Transfer #${offer.id}`,
+        message: `You have a pending ownership transfer offer for commitment #${offer.id}.`,
+        timestamp: now,
+        link: `/commitments/${offer.id}`,
+        commitmentId: offer.id,
       });
     }
   }
