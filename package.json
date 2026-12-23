@@ -24,7 +24,7 @@
     "bindings": "bash scripts/gen-escrow-bindings.sh"
   },
   "dependencies": {
-    "@stellar/freighter-api": "^1.7.1",
+    "@stellar/freighter-api": "^6.0.2",
     "@stellar/stellar-sdk": "^15.1.0",
     "escrow-client": "file:packages/escrow-client",
     "next": "14.2.35",

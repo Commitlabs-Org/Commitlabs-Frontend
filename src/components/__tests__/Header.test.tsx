@@ -63,13 +63,15 @@ describe('Header', () => {
       status: 'connected',
       address: 'GABC1234XYZW5678',
       message: null,
+      networkPassphrase: 'Public Global Stellar Network ; July 2015',
     });
     renderHeader();
 
     fireEvent.click(screen.getByRole('button', { name: 'Connect wallet' }));
 
-    const disconnectButton = await screen.findByRole('button', { name: 'GABC...5678' });
-    expect(disconnectButton.getAttribute('title')).toBe('Disconnect wallet');
+    const disconnectButton = await screen.findByRole('button', { name: /GABC\.\.\.5678/ });
+    expect(disconnectButton.textContent).toContain('Mainnet');
+    expect(disconnectButton.getAttribute('title')).toBe('Disconnect wallet (Freighter on Mainnet)');
     fireEvent.click(disconnectButton);
     expect(screen.getByRole('button', { name: 'Connect wallet' }).hasAttribute('disabled')).toBe(
       false,

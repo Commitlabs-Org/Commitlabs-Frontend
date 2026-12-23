@@ -49,20 +49,57 @@ describe('openDispute', () => {
     );
   });
 
-  it('submits dispute via invokeContract', async () => {
+  it('submits dispute_with_category with the selected category as the third argument', async () => {
     vi.mocked(invokeContract).mockResolvedValue({ transactionHash: 'abc' });
     const res = await openDispute({
       commitmentId: '1',
       caller,
+      category: DisputeCategory.FraudSuspicion,
       reason: 'the payout did not match the agreed amount',
     });
     expect(res.transactionHash).toBe('abc');
-    expect(invokeContract).toHaveBeenCalledWith({
-      method: 'dispute',
-      args: expect.any(Array),
-      source: caller,
-      signer: caller,
+    expect(invokeContract).toHaveBeenCalledTimes(1);
+    const call = vi.mocked(invokeContract).mock.calls[0]![0];
+    expect(call.method).toBe('dispute_with_category');
+    expect(call.source).toBe(caller);
+    expect(call.signer).toBe(caller);
+    expect(call.args).toHaveLength(4);
+    expect(scValToNative(call.args[0]!)).toBe(1n);
+    expect(scValToNative(call.args[1]!)).toBe(caller);
+    expect(scValToNative(call.args[2]!)).toBe(DisputeCategory.FraudSuspicion);
+    expect(scValToNative(call.args[3]!)).toBe('the payout did not match the agreed amount');
+  });
+
+  it('defaults category to Other when omitted', async () => {
+    vi.mocked(invokeContract).mockResolvedValue({ transactionHash: 'abc' });
+    await openDispute({
+      commitmentId: '1',
+      caller,
+      reason: 'the payout did not match the agreed amount',
     });
+    const call = vi.mocked(invokeContract).mock.calls[0]![0];
+    expect(call.method).toBe('dispute_with_category');
+    expect(scValToNative(call.args[2]!)).toBe(DisputeCategory.Other);
+  });
+
+  it('falls back to legacy dispute when simulation reports dispute_with_category is missing', async () => {
+    vi.mocked(invokeContract)
+      .mockRejectedValueOnce(new Error('HostError: Error(WasmVm, MissingValue) function dispute_with_category not found'))
+      .mockResolvedValueOnce({ transactionHash: 'legacy-tx' });
+
+    const res = await openDispute({
+      commitmentId: '1',
+      caller,
+      category: DisputeCategory.ValueMismatch,
+      reason: 'legacy deployment test',
+    });
+
+    expect(res.transactionHash).toBe('legacy-tx');
+    expect(invokeContract).toHaveBeenCalledTimes(2);
+    const fallbackCall = vi.mocked(invokeContract).mock.calls[1]![0];
+    expect(fallbackCall.method).toBe('dispute');
+    expect(fallbackCall.args).toHaveLength(3);
+    expect(scValToNative(fallbackCall.args[2]!)).toBe('legacy deployment test');
   });
 
   it('accepts a reason exactly at the limit', async () => {

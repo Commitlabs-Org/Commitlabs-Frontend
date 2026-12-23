@@ -16,8 +16,12 @@ export function Header() {
   const t = useT();
   const { locale, setLocale } = useLocale();
   const path = usePathname();
-  const { status, address, connect, disconnect } = useWallet();
+  const { status, address, networkPassphrase, connect, disconnect } = useWallet();
   const { network, setNetwork } = useNetwork();
+  const walletNetwork = networkPassphrase
+    ? (Object.values(NETWORKS).find((n) => n.passphrase === networkPassphrase)?.label ??
+      networkPassphrase)
+    : null;
 
   const LINKS = [
     { href: '/create', label: t('header.nav.create') },
@@ -81,6 +85,7 @@ export function Header() {
         {status === 'connected' && address ? (
           <button className="btn btn-ghost" onClick={disconnect} title={t('header.wallet.disconnect.title')}>
             <span className="dot" /> {shortAddress(address)}
+            {walletNetwork ? <span className="wallet-network"> · {walletNetwork}</span> : null}
           </button>
         ) : (
           <button className="btn btn-primary" onClick={connect} disabled={status === 'connecting'}>

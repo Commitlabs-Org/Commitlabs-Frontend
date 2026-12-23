@@ -37,6 +37,7 @@ import { useLocale } from '@/lib/i18n/LocaleProvider';
 
 import { Skeleton } from '@/components/Skeleton';
 import { TxErrorNotice } from '@/components/TxErrorNotice';
+import { FEE_BUFFER_STROOPS, fetchSpendableXlm } from '@/lib/wallet';
 
 const ASSETS = ['USDC', 'XLM', 'EURC'];
 
@@ -83,6 +84,12 @@ export default function CreatePage() {
   const [daysTouched, setDaysTouched] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [announcement, setAnnouncement] = useState('');
+  const [spendableState, setSpendableState] = useState<
+    | { status: 'idle' | 'loading' }
+    | { status: 'success'; spendable: bigint }
+    | { status: 'unfunded'; friendbotUrl: string }
+    | { status: 'error'; message: string }
+  >({ status: 'idle' });
   const headingRef = useRef<HTMLHeadingElement>(null);
   const typeRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const amountRef = useRef<HTMLInputElement>(null);
@@ -111,18 +118,53 @@ export default function CreatePage() {
   const penaltyBps = params.penalties[type];
   const currentPenaltyPct = penaltyBps / 100;
 
+  const useOnChain = Boolean(address && isContractConfigured);
+  const xlmOnChain = useOnChain && asset === 'XLM';
+
+  useEffect(() => {
+    if (!xlmOnChain || !address) {
+      setSpendableState({ status: 'idle' });
+      return;
+    }
+    const controller = new AbortController();
+    setSpendableState({ status: 'loading' });
+    fetchSpendableXlm(address, { signal: controller.signal })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        if (res.status === 'success') {
+          setSpendableState({ status: 'success', spendable: res.spendable });
+        } else if (res.status === 'unfunded') {
+          setSpendableState({ status: 'unfunded', friendbotUrl: res.friendbotUrl });
+        } else {
+          setSpendableState({ status: 'error', message: res.message });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setSpendableState({ status: 'error', message: "Couldn't load spendable balance" });
+        }
+      });
+    return () => controller.abort();
+  }, [xlmOnChain, address]);
+
   // Exact fixed-point parsing; yield and penalty use the contract's integer math.
   const parsedAmount = parseAmount(amount);
   const parsedDays = parseDays(days, { min: MIN_DURATION_DAYS, max: MAX_DURATION_DAYS });
-  const amountErr = parsedAmount.ok ? null : AMOUNT_ERROR_MESSAGES[parsedAmount.reason];
+  const spendable = spendableState.status === 'success' ? spendableState.spendable : null;
+  const exceedsSpendable =
+    xlmOnChain && spendable !== null && parsedAmount.ok && parsedAmount.value > spendable;
+  const amountErr = !parsedAmount.ok
+    ? AMOUNT_ERROR_MESSAGES[parsedAmount.reason]
+    : exceedsSpendable
+      ? AMOUNT_ERROR_MESSAGES.insufficient_spendable
+      : null;
   const daysErr = parsedDays.ok ? null : daysMessage(parsedDays.reason, MIN_DURATION_DAYS);
   const amt = parsedAmount.ok ? parsedAmount.value : 0n;
   const dur = parsedDays.ok ? parsedDays.value : 0;
   const valid = parsedAmount.ok && parsedDays.ok;
+  const canReview = valid && !exceedsSpendable;
   const projected = valid ? projectYieldStroops(amt, dur, type) : 0n;
   const penalty = valid ? (amt * BigInt(penaltyBps)) / 10_000n : 0n;
-
-  const useOnChain = Boolean(address && isContractConfigured);
 
   function pickType(t: CommitmentType) {
     setType(t);
@@ -146,7 +188,7 @@ export default function CreatePage() {
   }
 
   async function submit() {
-    if (pending) return;
+    if (pending || !canReview) return;
 
     if (!useOnChain) {
       const c = buildCommitment(newId(), null);
@@ -248,7 +290,7 @@ export default function CreatePage() {
   }
 
   function goReview() {
-    if (!valid) {
+    if (!canReview) {
       setAttempted(true);
       (amountErr ? amountRef : daysRef).current?.focus();
       return;
@@ -349,6 +391,27 @@ export default function CreatePage() {
             <small id="amount" className="muted">
               {t('create.field.amount.hint', { max: formatLocaleAmount(MAX_AMOUNT, undefined, {}, locale), asset })}
             </small>
+            {xlmOnChain && spendableState.status === 'loading' && (
+              <small id="amount-spendable" className="muted">
+                Spendable: checking…
+              </small>
+            )}
+            {xlmOnChain && spendable !== null && (
+              <small id="amount-spendable" className="muted">
+                Spendable: {formatAmount(spendable)} XLM
+              </small>
+            )}
+            {xlmOnChain && spendableState.status === 'unfunded' && (
+              <small className="muted">
+                Account not funded on testnet.{' '}
+                <a href={spendableState.friendbotUrl} target="_blank" rel="noreferrer">
+                  Fund with Friendbot
+                </a>
+              </small>
+            )}
+            {xlmOnChain && spendableState.status === 'error' && (
+              <small className="muted">{spendableState.message}</small>
+            )}
             {showAmountErr && (
               <small id="amount-err" className="err">
                 {amountErr}
@@ -430,6 +493,18 @@ export default function CreatePage() {
                 {formatLocaleAmount(amt, undefined, {}, locale)} {asset}
               </b>
             </li>
+            {xlmOnChain && spendable !== null && (
+              <>
+                <li>
+                  <span>Spendable</span>
+                  <b>{formatAmount(spendable)} XLM</b>
+                </li>
+                <li>
+                  <span>Projected fee buffer</span>
+                  <b>{formatAmount(FEE_BUFFER_STROOPS)} XLM</b>
+                </li>
+              </>
+            )}
             <li>
               <span>{t('create.review.duration')}</span>
               <b>{dur} days</b>
@@ -501,7 +576,7 @@ export default function CreatePage() {
               {!unfundedCommitment && (
                 <button
                   className="btn btn-primary"
-                  disabled={!agree || Boolean(pending) || (useOnChain && isPaused)}
+                  disabled={!agree || Boolean(pending) || (useOnChain && isPaused) || !canReview}
                   onClick={submit}
                   title={useOnChain && isPaused ? pauseReason : undefined}
                 >

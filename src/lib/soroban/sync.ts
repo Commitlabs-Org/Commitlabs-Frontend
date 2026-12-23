@@ -2,12 +2,15 @@ import { Address, nativeToScVal } from '@stellar/stellar-sdk';
 import { fromOnChain, type Commitment } from '@/lib/commitments';
 import {
   getCommitment,
+  normalizeCommitment,
   simulateEscrowRead,
   type OnChainCommitment,
   type ReadOptions,
 } from './read';
 
 const OWNER_COMMITMENT_PAGE_LIMIT = 100;
+const OWNER_COMMITMENT_RECORDS_PAGE_LIMIT = 25;
+const LEGACY_READ_CONCURRENCY = 5;
 
 export async function listOwnerCommitmentIds(
   owner: string,
@@ -44,12 +47,93 @@ export async function listOwnerCommitmentIds(
   return ids;
 }
 
-export async function listOwnerCommitments(
+function isMissingMethodError(err: unknown): boolean {
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+        ? err
+        : typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message?: unknown }).message ?? '')
+          : String(err ?? '');
+  return /missingvalue|missing\s+function|unknown\s+function|no\s+such\s+function|function.*not\s+found|method.*not\s+found|get_user_commitments_page.*not\s+found|not\s+found.*get_user_commitments_page/i.test(
+    message,
+  );
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  async function worker() {
+    while (nextIndex < items.length) {
+      const current = nextIndex++;
+      results[current] = await mapper(items[current]!, current);
+    }
+  }
+
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results;
+}
+
+export async function listOwnerCommitmentsPaged(
+  owner: string,
+  options?: ReadOptions,
+): Promise<OnChainCommitment[]> {
+  const records: OnChainCommitment[] = [];
+  let start = 0;
+
+  while (true) {
+    const raw = await simulateEscrowRead(
+      'get_user_commitments_page',
+      [
+        new Address(owner).toScVal(),
+        nativeToScVal(start, { type: 'u32' }),
+        nativeToScVal(OWNER_COMMITMENT_RECORDS_PAGE_LIMIT, { type: 'u32' }),
+      ],
+      options,
+    );
+    if (!Array.isArray(raw)) {
+      throw new TypeError('Expected a page of owner commitments from Soroban.');
+    }
+
+    for (const item of raw) {
+      records.push(normalizeCommitment(item));
+    }
+
+    if (raw.length < OWNER_COMMITMENT_RECORDS_PAGE_LIMIT) break;
+    start += raw.length;
+  }
+
+  return records;
+}
+
+export async function listOwnerCommitmentsLegacy(
   owner: string,
   options?: ReadOptions,
 ): Promise<OnChainCommitment[]> {
   const ids = await listOwnerCommitmentIds(owner, options);
-  return Promise.all(ids.map((id) => getCommitment(id, options)));
+  return mapWithConcurrency(ids, LEGACY_READ_CONCURRENCY, (id) => getCommitment(id, options));
+}
+
+export async function listOwnerCommitments(
+  owner: string,
+  options?: ReadOptions,
+): Promise<OnChainCommitment[]> {
+  try {
+    return await listOwnerCommitmentsPaged(owner, options);
+  } catch (err) {
+    if (isMissingMethodError(err)) {
+      return listOwnerCommitmentsLegacy(owner, options);
+    }
+    throw err;
+  }
 }
 
 export function mergeCommitments(local: Commitment[], chain: Commitment[]): Commitment[] {
