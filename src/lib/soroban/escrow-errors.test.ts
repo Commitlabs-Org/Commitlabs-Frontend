@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Errors } from './escrow-client';
+import { CONTRACT_ERRORS, EscrowErrorCode, toTxError } from './errors';
 
 describe('Escrow Contract Errors Pinning', () => {
   /**
@@ -52,5 +53,21 @@ describe('Escrow Contract Errors Pinning', () => {
         EXPECTED_UI_ERROR_CODES[code]
       );
     }
+  });
+
+  it('maps error code 23 (ReasonTooLong) to a friendly message', () => {
+    const generated = (Errors as Record<number, { message: string }>)[23];
+    expect(generated).toBeDefined();
+    expect(generated.message).toBe('ReasonTooLong');
+
+    const entry = CONTRACT_ERRORS[EscrowErrorCode.ReasonTooLong];
+    expect(entry.code).toBe(23);
+    expect(entry.name).toBe('ReasonTooLong');
+    expect(entry.message).toMatch(/1,000-byte|maximum length/i);
+
+    const txErr = toTxError('HostError: Error(Contract, #23)');
+    expect(txErr.kind).toBe('contract');
+    expect(txErr.code).toBe(EscrowErrorCode.ReasonTooLong);
+    expect(txErr.message).toBe(entry.message);
   });
 });

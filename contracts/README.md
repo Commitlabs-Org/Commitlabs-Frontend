@@ -15,10 +15,12 @@ contracts/
 |       |-- test_funding_window.rs # Funding-time maturity, expiry, and cancellation tests
 |       |-- test_penalty_math.rs   # Penalty rounding and minimum partial-withdrawal tests
 |       |-- test_golden_math.rs   # Shared Rust/TypeScript yield and penalty vectors
+|       |-- test_ttl.rs           # Instance and persistent storage TTL policy tests
 |       `-- test_yield_reserve.rs # Yield-pool reservation accounting tests
 `-- scripts/
-    |-- deploy-testnet.sh         # Build, deploy, initialize helper
-    `-- deploy-testnet.smoke.mjs  # Dry-run smoke validation
+    |-- deploy.sh                 # Network-aware build, deploy, initialize helper
+    |-- deploy-testnet.sh         # Thin wrapper calling deploy.sh --network testnet
+    `-- deploy.smoke.mjs          # Dry-run smoke test run via npm run test:scripts
 ```
 
 ## Testnet Deployment
@@ -283,7 +285,9 @@ verify both consumers.
 
 ## Deployment Flow
 
-`contracts/scripts/deploy-testnet.sh` builds from `contracts/Cargo.toml`, deploys the WASM to Stellar testnet, invokes `initialize`, and upserts the deployed id into the configured frontend env file.
+`contracts/scripts/deploy.sh --network <testnet|futurenet|mainnet>` builds from `contracts/Cargo.toml`, deploys the WASM to the selected Stellar network, invokes `initialize`, upserts `NEXT_PUBLIC_ESCROW_CONTRACT_ID` and `NEXT_PUBLIC_ESCROW_TOKEN_ID` into the configured frontend env file, and writes `deployments/<network>.json` in the `NetworkDeployment` shape expected by `src/lib/deployments.ts`. Requires `node` on `PATH` for JSON updates.
+
+`contracts/scripts/deploy-testnet.sh` is kept as a thin wrapper that calls `deploy.sh --network testnet`. Mainnet is refused unless `ALLOW_MAINNET=1` is set.
 
 Required environment variables:
 
@@ -297,7 +301,7 @@ Required environment variables:
 | `COMMITLABS_BALANCED_DEFAULT_PENALTY_BPS`   | Default early-exit penalty (0-10000 bps) for `RiskProfile::Balanced`, passed to `initialize`.   |
 | `COMMITLABS_AGGRESSIVE_DEFAULT_PENALTY_BPS` | Default early-exit penalty (0-10000 bps) for `RiskProfile::Aggressive`, passed to `initialize`. |
 
-Optional overrides include `STELLAR_RPC_URL`, `STELLAR_NETWORK_PASSPHRASE`, `COMMITLABS_ENV_FILE`, `COMMITLABS_CONTRACT_MANIFEST`, `COMMITLABS_CONTRACT_PACKAGE`, `COMMITLABS_WASM_PATH`, `COMMITLABS_CONTRACT_ALIAS`, and `DRY_RUN`.
+Optional overrides include `COMMITLABS_NETWORK`, `COMMITLABS_DEPLOYMENTS_DIR`, `COMMITLABS_DEPLOY_TX`, `STELLAR_RPC_URL`, `STELLAR_NETWORK_PASSPHRASE`, `COMMITLABS_ENV_FILE`, `COMMITLABS_CONTRACT_MANIFEST`, `COMMITLABS_CONTRACT_PACKAGE`, `COMMITLABS_WASM_PATH`, `COMMITLABS_CONTRACT_ALIAS`, `ALLOW_MAINNET`, and `DRY_RUN`.
 
 Dry run:
 
@@ -310,7 +314,7 @@ COMMITLABS_FEE_RECIPIENT_ADDRESS=G... \
 COMMITLABS_SAFE_DEFAULT_PENALTY_BPS=200 \
 COMMITLABS_BALANCED_DEFAULT_PENALTY_BPS=300 \
 COMMITLABS_AGGRESSIVE_DEFAULT_PENALTY_BPS=500 \
-./contracts/scripts/deploy-testnet.sh
+./contracts/scripts/deploy.sh --network futurenet
 ```
 
 Real testnet deploy:
@@ -323,7 +327,7 @@ COMMITLABS_FEE_RECIPIENT_ADDRESS=G... \
 COMMITLABS_SAFE_DEFAULT_PENALTY_BPS=200 \
 COMMITLABS_BALANCED_DEFAULT_PENALTY_BPS=300 \
 COMMITLABS_AGGRESSIVE_DEFAULT_PENALTY_BPS=500 \
-./contracts/scripts/deploy-testnet.sh
+./contracts/scripts/deploy.sh --network testnet
 ```
 
 Security notes:
@@ -331,6 +335,18 @@ Security notes:
 - Keep secrets out of scripts and source control.
 - Export signer secrets only in the active shell session.
 - Review generated env changes before committing.
+
+## Storage and TTL
+
+Soroban archives storage entries whose time-to-live expires, so the escrow contract applies one centralized TTL policy in `escrow/src/lib.rs`:
+
+- **Instance storage** is extended by `bump_instance(env)`, called at the top of every state-changing entrypoint after `require_init` (and at the end of `initialize`). The extension uses the named `INSTANCE_TTL_THRESHOLD` and `INSTANCE_TTL_EXTEND` constants, clamped to the ledger's `max_ttl`, so admin, token, pause flag, pool balances, and `NextId` cannot be archived out from under active calls.
+- **Commitments and owner indexes** are bumped to their maturity plus `TTL_MATURITY_BUFFER_LEDGERS` whenever written. State-changing reads of a commitment also refresh its TTL.
+- **Dispute records and attestation histories** (`DataKey::Dispute(id)` and `DataKey::Attestations(id)`) are bumped on write to at least the commitment's maturity plus `TTL_MATURITY_BUFFER_LEDGERS`, so an attested or disputed record outlives the commitment it belongs to and remains available for admin resolution.
+- **Attestor allowlist entries** (`DataKey::Attestor(addr)`) are extended to the ledger maximum TTL when added, and re-bumped by `record_attestation` when the entry is read for authorization.
+- **Pending ownership transfers** (`DataKey::PendingOwner(id)`) are extended to the transfer expiry plus the maturity buffer when the offer is created.
+
+`ESTIMATED_LEDGER_SECONDS` (5s) converts maturity and expiry seconds into ledger counts for `extend_ttl`. The TTL tests in `escrow/src/test_ttl.rs` advance the ledger past the default TTL and verify that instance storage, commitment disputes, attestations, and attestor allowlist entries remain readable.
 
 ## Build and Test
 
@@ -345,5 +361,5 @@ stellar contract build
 For deploy-script smoke coverage from the repository root:
 
 ```bash
-npm run test:contracts:deploy
+npm run test:scripts
 ```

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WalletState } from '@/lib/wallet';
 import { Header } from '../Header';
 import { WalletProvider } from '../WalletProvider';
+import { LocaleProvider } from '@/lib/i18n';
 
 const { connectFreighterMock, usePathnameMock } = vi.hoisted(() => ({
   connectFreighterMock: vi.fn(),
@@ -16,9 +17,11 @@ vi.mock('next/navigation', () => ({ usePathname: usePathnameMock }));
 
 function renderHeader() {
   return render(
-    <WalletProvider>
-      <Header />
-    </WalletProvider>,
+    <LocaleProvider>
+      <WalletProvider>
+        <Header />
+      </WalletProvider>
+    </LocaleProvider>,
   );
 }
 
@@ -60,13 +63,15 @@ describe('Header', () => {
       status: 'connected',
       address: 'GABC1234XYZW5678',
       message: null,
+      networkPassphrase: 'Public Global Stellar Network ; July 2015',
     });
     renderHeader();
 
     fireEvent.click(screen.getByRole('button', { name: 'Connect wallet' }));
 
-    const disconnectButton = await screen.findByRole('button', { name: 'GABC...5678' });
-    expect(disconnectButton.getAttribute('title')).toBe('Disconnect wallet');
+    const disconnectButton = await screen.findByRole('button', { name: /GABC\.\.\.5678/ });
+    expect(disconnectButton.textContent).toContain('Mainnet');
+    expect(disconnectButton.getAttribute('title')).toBe('Disconnect wallet (Freighter on Mainnet)');
     fireEvent.click(disconnectButton);
     expect(screen.getByRole('button', { name: 'Connect wallet' }).hasAttribute('disabled')).toBe(
       false,

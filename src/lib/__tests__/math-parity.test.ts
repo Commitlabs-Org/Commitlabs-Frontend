@@ -42,4 +42,32 @@ describe('shared Rust/TypeScript math vectors', () => {
       });
     }
   });
+
+  it('partialExitBreakdown matches every contract partial-refund vector', () => {
+    for (const vector of mathVectors.partial_refund_vectors) {
+      const principal = BigInt(vector.principal);
+      const accruedYield = BigInt(vector.accrued_yield);
+      const withdrawal = BigInt(vector.withdrawal);
+
+      expect(
+        partialExitBreakdown(
+          principal,
+          withdrawal,
+          vector.bps,
+          accruedYield,
+          vector.within_grace,
+        ),
+      ).toEqual({
+        ok: true,
+        value: {
+          principal,
+          withdrawal,
+          penalty: BigInt(vector.expected_penalty),
+          refund: BigInt(vector.expected_refund),
+          remaining: BigInt(vector.expected_remaining),
+          remainingYield: BigInt(vector.expected_remaining_yield),
+        },
+      });
+    }
+  });
 });

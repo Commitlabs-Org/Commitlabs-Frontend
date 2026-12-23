@@ -21,6 +21,7 @@ import { explorerAccount, explorerContractUrl } from '@/lib/config';
 import { useNetwork } from '@/components/NetworkProvider';
 import { Skeleton } from '@/components/Skeleton';
 import { TransferPanel } from '@/components/TransferPanel';
+import { OwnerActions } from '@/components/OwnerActions';
 import { CommitmentTimeline } from '@/components/CommitmentTimeline';
 import { CopyButton } from '@/components/CopyButton';
 
@@ -44,6 +45,7 @@ export default function CommitmentDetailPage({ params }: PageProps) {
   const [attestationTotal, setAttestationTotal] = useState(0);
   const [attestationLoadingMore, setAttestationLoadingMore] = useState(false);
   const [dispute, setDispute] = useState<OnChainDispute | null>(null);
+  const [announcement, setAnnouncement] = useState('');
 
   const fetchData = useCallback(async () => {
     if (!validation.valid) {
@@ -134,6 +136,9 @@ export default function CommitmentDetailPage({ params }: PageProps) {
   if (loading) {
     return (
       <div className="container page" aria-busy="true" aria-label="Loading commitment">
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </div>
         <div className="row between wrap">
           <div>
             <Skeleton width={260} height={36} />
@@ -243,6 +248,9 @@ export default function CommitmentDetailPage({ params }: PageProps) {
 
   return (
     <div className="container page">
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
       {/* Header & Status Bar */}
       <div className="row between wrap" style={{ marginBottom: '24px' }}>
         <div>
@@ -391,6 +399,9 @@ export default function CommitmentDetailPage({ params }: PageProps) {
           </li>
         </ul>
       </section>
+
+      {/* Section: Owner Actions (only rendered for the connected owner) */}
+      <OwnerActions commitment={commitment} onUpdated={fetchData} onAnnounce={setAnnouncement} />
 
       {/* Section: Timeline & Status Overview */}
       <section className="card mt" aria-labelledby="timeline-heading">

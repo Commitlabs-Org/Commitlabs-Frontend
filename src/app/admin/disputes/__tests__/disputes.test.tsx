@@ -55,7 +55,7 @@ function mockConnectedWallet(address: string | null, status: 'connected' | 'idle
 
 function mockFixtureQueue() {
   vi.spyOn(eventsModule, 'fetchEscrowEvents').mockResolvedValue({
-    events: fixture.events,
+    events: fixture.events.map((event) => ({ ...event, payload: { kind: 'unknown' as const } })),
     latestLedger: 50200,
     rawCount: fixture.events.length,
     hasMore: false,

@@ -483,31 +483,15 @@ export async function getDispute(
   return normalizeDispute(raw);
 }
 
-export function formatRelativeTime(timestampSeconds: bigint | number, nowMs = Date.now()): string {
-  const tsMs =
-    typeof timestampSeconds === 'bigint'
-      ? Number(timestampSeconds) * 1000
-      : timestampSeconds * 1000;
-  const diffSec = Math.floor((nowMs - tsMs) / 1000);
-  if (diffSec < 0) return 'in the future';
-  if (diffSec < 60) return `${diffSec}s ago`;
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 30) return `${diffDays}d ago`;
-  const diffMonths = Math.floor(diffDays / 30);
-  return `${diffMonths}mo ago`;
-}
-
-export function formatAbsoluteTime(timestampSeconds: bigint | number): string {
-  if (!timestampSeconds || timestampSeconds === 0n || timestampSeconds === 0) {
-    return 'Not set';
-  }
-  const date = new Date(Number(timestampSeconds) * 1000);
-  return date.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
-}
+/**
+ * @deprecated Use `formatRelativeTime` from `@/lib/i18n` for locale-aware
+ * output. This shim keeps existing call-sites working with the default `'en'`
+ * locale.
+ */
+export {
+  formatRelativeTime,
+  formatAbsoluteTime,
+} from '@/lib/i18n/formatTime';
 
 
 

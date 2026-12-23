@@ -1,11 +1,36 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadCommitments, resetCommitments } from '@/lib/commitments';
+import { fetchSpendableXlm } from '@/lib/wallet';
 import CreatePage from './page';
 
+const walletState = vi.hoisted(() => ({ address: null as string | null }));
+const networkState = vi.hoisted(() => ({ configured: false }));
+
 vi.mock('@/components/WalletProvider', () => ({
-  useWallet: () => ({ address: null }),
+  useWallet: () => ({
+    status: walletState.address ? 'connected' : 'idle',
+    address: walletState.address,
+  }),
 }));
+
+vi.mock('@/components/NetworkProvider', () => ({
+  useNetwork: () => ({
+    network: 'testnet',
+    config: {
+      network: 'testnet',
+      networkDetails: { label: 'Testnet' },
+      escrowContractId: 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4',
+    },
+    isContractConfigured: networkState.configured,
+    setNetwork: () => {},
+  }),
+}));
+
+vi.mock('@/lib/wallet', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/wallet')>();
+  return { ...actual, fetchSpendableXlm: vi.fn() };
+});
 
 vi.mock('@/lib/protocol', () => {
   const params = {
@@ -33,6 +58,9 @@ function openConfigure() {
 beforeEach(() => {
   resetCommitments();
   window.localStorage.clear();
+  walletState.address = null;
+  networkState.configured = false;
+  vi.mocked(fetchSpendableXlm).mockReset();
 });
 afterEach(cleanup);
 
@@ -129,5 +157,86 @@ describe('create wizard amount input', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     click('Create commitment');
     expect(loadCommitments().items[0].amount).toBe('1000000000000');
+  });
+});
+
+describe('create wizard XLM spendable balance', () => {
+  async function openOnChainConfigure() {
+    walletState.address = 'GOWNER12345678901234567890123456789012345678901234567890';
+    networkState.configured = true;
+    const { amount } = openConfigure();
+    const asset = screen.getByLabelText('Asset') as HTMLSelectElement;
+    fireEvent.change(asset, { target: { value: 'XLM' } });
+    await waitFor(() => expect(fetchSpendableXlm).toHaveBeenCalled());
+    return { amount, asset };
+  }
+
+  it('wizard blocks amount above spendable', async () => {
+    vi.mocked(fetchSpendableXlm).mockResolvedValue({
+      status: 'success',
+      spendable: 50_000_000n,
+      balance: '51',
+      baseReserveStroops: 5_000_000n,
+      feeBufferStroops: 2_000_000n,
+    });
+    const { amount } = await openOnChainConfigure();
+
+    expect(await screen.findByText('Spendable: 5 XLM')).toBeTruthy();
+    fireEvent.change(amount, { target: { value: '6' } });
+    fireEvent.blur(amount);
+
+    expect(document.getElementById('amount-err')?.textContent).toMatch(/spendable XLM balance/i);
+    expect(amount.getAttribute('aria-invalid')).toBe('true');
+    click('Review');
+    expect(screen.getByRole('heading', { name: 'Configure' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Review' })).toBeNull();
+    expect(document.activeElement).toBe(amount);
+  });
+
+  it('shows spendable and projected fee buffer on Review when within spendable', async () => {
+    vi.mocked(fetchSpendableXlm).mockResolvedValue({
+      status: 'success',
+      spendable: 100_000_000n,
+      balance: '101',
+      baseReserveStroops: 5_000_000n,
+      feeBufferStroops: 2_000_000n,
+    });
+    const { amount } = await openOnChainConfigure();
+    await screen.findByText('Spendable: 10 XLM');
+
+    fireEvent.change(amount, { target: { value: '5' } });
+    click('Review');
+
+    expect(screen.getByRole('heading', { name: 'Review' })).toBeTruthy();
+    expect(screen.getByText('Spendable')).toBeTruthy();
+    expect(screen.getByText('10 XLM')).toBeTruthy();
+    expect(screen.getByText('Projected fee buffer')).toBeTruthy();
+    expect(screen.getByText('0.2 XLM')).toBeTruthy();
+  });
+
+  it('keeps the Friendbot path when the account is unfunded', async () => {
+    vi.mocked(fetchSpendableXlm).mockResolvedValue({
+      status: 'unfunded',
+      message: 'Account not funded on testnet',
+      friendbotUrl: 'https://friendbot.stellar.org/?addr=GOWNER',
+    });
+    await openOnChainConfigure();
+
+    const link = await screen.findByRole('link', { name: /Fund with Friendbot/i });
+    expect(link.getAttribute('href')).toContain('friendbot');
+    click('Review');
+    expect(screen.getByRole('heading', { name: 'Review' })).toBeTruthy();
+  });
+
+  it('demo mode does not fetch spendable or show it', () => {
+    const { amount } = openConfigure();
+    const asset = screen.getByLabelText('Asset') as HTMLSelectElement;
+    fireEvent.change(asset, { target: { value: 'XLM' } });
+    fireEvent.change(amount, { target: { value: '6' } });
+
+    expect(fetchSpendableXlm).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Spendable:/)).toBeNull();
+    click('Review');
+    expect(screen.getByRole('heading', { name: 'Review' })).toBeTruthy();
   });
 });

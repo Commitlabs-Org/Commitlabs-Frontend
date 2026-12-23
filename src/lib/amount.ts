@@ -42,7 +42,8 @@ export type AmountError =
   | 'invalid_characters'
   | 'too_many_decimals'
   | 'zero'
-  | 'above_max';
+  | 'above_max'
+  | 'insufficient_spendable';
 
 export type AmountResult = { ok: true; value: bigint } | { ok: false; reason: AmountError };
 
@@ -52,6 +53,7 @@ export const AMOUNT_ERROR_MESSAGES: Record<AmountError, string> = {
   too_many_decimals: 'Too many decimal places. Stellar assets support up to 7.',
   zero: 'Enter an amount greater than zero.',
   above_max: 'That is above the maximum of 100,000 per commitment.',
+  insufficient_spendable: 'That is more than your spendable XLM balance.',
 };
 
 const AMOUNT_PATTERN = /^\d+(\.\d+)?$/;
@@ -150,6 +152,7 @@ export type PartialExitError =
   | 'invalid_principal'
   | 'invalid_withdrawal'
   | 'invalid_penalty'
+  | 'invalid_yield'
   | 'below_minimum'
   | 'remaining_below_minimum';
 
@@ -159,6 +162,7 @@ export interface PartialExitBreakdown {
   penalty: bigint;
   refund: bigint;
   remaining: bigint;
+  remainingYield: bigint;
 }
 
 export type PartialExitResult =
@@ -169,18 +173,23 @@ export type PartialExitResult =
  * Calculates a contract-compatible partial refund without floating-point math.
  *
  * `penaltyBps` is the contract's integer basis-point value. Penalties round up
- * like the contract. A full withdrawal bypasses the partial-withdrawal and
- * remainder minimums just like the `refund_partial` entrypoint.
+ * like the contract, and are waived when `withinGrace` is true. A full
+ * withdrawal bypasses the partial-withdrawal and remainder minimums just like
+ * the `refund_partial` entrypoint. Promised yield is pro-rated to the
+ * remaining principal using floor division, matching `prorated_yield`.
  */
 export function partialExitBreakdown(
   principal: bigint,
   withdrawal: bigint,
   penaltyBps: bigint | number,
+  accruedYield: bigint = 0n,
+  withinGrace = false,
 ): PartialExitResult {
   if (principal <= 0n) return { ok: false, reason: 'invalid_principal' };
   if (withdrawal <= 0n || withdrawal > principal) {
     return { ok: false, reason: 'invalid_withdrawal' };
   }
+  if (accruedYield < 0n) return { ok: false, reason: 'invalid_yield' };
 
   let bps: bigint;
   try {
@@ -200,7 +209,8 @@ export function partialExitBreakdown(
     return { ok: false, reason: 'remaining_below_minimum' };
   }
 
-  const penalty = penaltyForBps(withdrawal, bps);
+  const penalty = withinGrace ? 0n : penaltyForBps(withdrawal, bps);
+  const remainingYield = (accruedYield * remaining) / principal;
   return {
     ok: true,
     value: {
@@ -209,6 +219,7 @@ export function partialExitBreakdown(
       penalty,
       refund: withdrawal - penalty,
       remaining,
+      remainingYield,
     },
   };
 }

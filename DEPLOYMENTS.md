@@ -19,3 +19,11 @@ network whose file has no `commitlabs-escrow` entry (currently futurenet and mai
 read-only mode.
 
 See [contracts/README.md](contracts/README.md) for the function reference.
+
+## Updating a deployment
+
+Use `contracts/scripts/deploy.sh --network <testnet|futurenet>` (or `deploy-testnet.sh` as a wrapper
+for testnet) to deploy, update `NEXT_PUBLIC_ESCROW_CONTRACT_ID` and `NEXT_PUBLIC_ESCROW_TOKEN_ID`
+in `.env.local`, and write `deployments/<network>.json`. Requires `node` on `PATH` for JSON
+updates. Mainnet deploys are refused unless `ALLOW_MAINNET=1` is set. Set `DRY_RUN=1` to preview
+commands and planned writes without making network calls.

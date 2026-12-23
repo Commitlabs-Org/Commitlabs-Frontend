@@ -99,7 +99,11 @@ export const Errors = {
   /**
    * Partial withdrawal amount or remaining principal is below minimum threshold.
    */
-  22: {message:"BelowMinimum"}
+  22: {message:"BelowMinimum"},
+  /**
+   * Dispute reason exceeds `MAX_DISPUTE_REASON_BYTES`.
+   */
+  23: {message:"ReasonTooLong"}
 }
 
 /**
@@ -311,6 +315,13 @@ export interface Client {
    * admin resolves it.
    */
   dispute: ({commitment_id, caller, reason}: {commitment_id: u64, caller: string, reason: string}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
+
+  /**
+   * Construct and simulate a dispute_with_category transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Flag a funded commitment as disputed with an explicit `DisputeReason`
+   * category, freezing release/refund until an admin resolves it.
+   */
+  dispute_with_category: ({commitment_id, caller, category, reason}: {commitment_id: u64, caller: string, category: DisputeReason, reason: string}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
 
   /**
    * Construct and simulate a release transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -774,6 +785,7 @@ export class Client extends ContractClient {
     pause: this.txFromJSON<Result<void>>,
         refund: this.txFromJSON<Result<i128>>,
         dispute: this.txFromJSON<Result<void>>,
+        dispute_with_category: this.txFromJSON<Result<void>>,
         release: this.txFromJSON<Result<i128>>,
         unpause: this.txFromJSON<Result<void>>,
         upgrade: this.txFromJSON<Result<void>>,
