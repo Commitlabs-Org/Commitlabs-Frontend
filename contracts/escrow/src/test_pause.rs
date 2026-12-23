@@ -8,19 +8,19 @@ use soroban_sdk::{
 };
 
 #[allow(dead_code)]
-struct TestFixture<'a> {
-    env: Env,
-    client: EscrowContractClient<'a>,
-    contract_id: Address,
-    token_address: Address,
-    owner: Address,
-    admin: Address,
-    fee_recipient: Address,
-    token: StellarAssetClient<'a>,
-    token_client: TokenClient<'a>,
+pub(crate) struct TestFixture<'a> {
+    pub(crate) env: Env,
+    pub(crate) client: EscrowContractClient<'a>,
+    pub(crate) contract_id: Address,
+    pub(crate) token_address: Address,
+    pub(crate) owner: Address,
+    pub(crate) admin: Address,
+    pub(crate) fee_recipient: Address,
+    pub(crate) token: StellarAssetClient<'a>,
+    pub(crate) token_client: TokenClient<'a>,
 }
 
-fn setup<'a>(env: &'a Env) -> TestFixture<'a> {
+pub(crate) fn setup<'a>(env: &'a Env) -> TestFixture<'a> {
     env.mock_all_auths();
     let admin = Address::generate(env);
     let owner = Address::generate(env);
