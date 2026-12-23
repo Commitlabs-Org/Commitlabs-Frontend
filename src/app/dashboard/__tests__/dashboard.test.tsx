@@ -193,6 +193,13 @@ describe('dashboard dispute state', () => {
         accrued_yield: '200000000',
       } as Commitment,
     ];
+    vi.mocked(useProtocolStatus).mockReturnValue({
+      status: 'ok',
+      paused: false,
+      yieldPool: 100_000_000n,
+      fetchedAt: Date.now(),
+      refresh: vi.fn(),
+    });
 
     render(<DashboardPage />);
 
@@ -243,7 +250,7 @@ describe('dashboard pending funding state', () => {
     ];
 
     render(<DashboardPage />);
-    const card = (await screen.findByText('#42')).closest('.commit')!;
+    const card = (await screen.findByText('#42')).closest('.commit') as HTMLElement;
     expect(within(card).getByText(/Fund within \d+d \d+h/)).toBeDefined();
     expect(within(card).getByRole('button', { name: 'Fund now' })).toBeDefined();
     expect(within(card).getByRole('button', { name: 'Cancel' })).toBeDefined();
@@ -273,7 +280,7 @@ describe('dashboard pending funding state', () => {
     ];
 
     render(<DashboardPage />);
-    const card = (await screen.findByText('#43')).closest('.commit')!;
+    const card = (await screen.findByText('#43')).closest('.commit') as HTMLElement;
     expect(within(card).getByText('Funding window expired')).toBeDefined();
     expect(within(card).queryByRole('button', { name: 'Fund now' })).toBeNull();
     await user.click(within(card).getByRole('button', { name: 'Cancel' }));
