@@ -12,6 +12,10 @@ import { EscrowErrorCode, toTxError, TxError } from './errors';
 
 export const MAX_U64 = 18446744073709551615n;
 
+/** Upper bounds enforced by the escrow contract. */
+const MAX_PENALTY_BPS = 10_000;
+const MAX_COMPLIANCE_SCORE = 100;
+
 export interface ValidationResult {
   valid: boolean;
   error?: string;
@@ -195,9 +199,38 @@ function normalizeMetadata(raw: unknown): Record<string, string> {
   return {};
 }
 
-/** Coerces a raw (untyped) contract value to bigint, defaulting to 0n when absent. */
-function toBigIntValue(value: unknown): bigint {
-  return BigInt((value ?? 0) as string | number | bigint | boolean);
+/** Describes a rejected value without echoing arbitrary on-chain text into the error. */
+function describeValue(value: unknown): string {
+  if (value === null) return 'null';
+  if (typeof value === 'number' || typeof value === 'bigint') return String(value);
+  return Array.isArray(value) ? 'array' : typeof value;
+}
+
+/**
+ * Strictly coerces a raw (untyped) contract value to bigint. Accepts bigints,
+ * safe-integer numbers and decimal integer strings; anything else, including
+ * null/undefined, throws a `TypeError` naming `field`. Callers supply defaults
+ * for absent fields.
+ */
+export function toBigIntValue(value: unknown, field: string): bigint {
+  if (typeof value === 'bigint') return value;
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return BigInt(value);
+  if (typeof value === 'string' && /^-?\d+$/.test(value)) return BigInt(value);
+  throw new TypeError(`Invalid ${field}: expected an integer, received ${describeValue(value)}`);
+}
+
+/**
+ * Coerces a raw contract value to an integer within `min`..`max` (inclusive),
+ * throwing a `TypeError` naming `field` when it is malformed or out of range.
+ */
+export function toBoundedInt(value: unknown, field: string, min: number, max: number): number {
+  const parsed = toBigIntValue(value, field);
+  if (parsed < BigInt(min) || parsed > BigInt(max)) {
+    throw new TypeError(
+      `Invalid ${field}: expected an integer between ${min} and ${max}, received ${parsed}`,
+    );
+  }
+  return Number(parsed);
 }
 
 export function normalizeCommitment(raw: unknown): OnChainCommitment {
@@ -209,28 +242,27 @@ export function normalizeCommitment(raw: unknown): OnChainCommitment {
     id: String(commitment.id ?? '0'),
     owner: String(commitment.owner ?? ''),
     asset: String(commitment.asset ?? ''),
-    amount:
-      typeof commitment.amount === 'bigint' ? commitment.amount : toBigIntValue(commitment.amount),
-    accruedYield:
-      typeof commitment.accrued_yield === 'bigint'
-        ? commitment.accrued_yield
-        : typeof commitment.accruedYield === 'bigint'
-          ? commitment.accruedYield
-          : toBigIntValue(commitment.accrued_yield ?? commitment.accruedYield),
+    amount: toBigIntValue(commitment.amount ?? 0n, 'amount'),
+    accruedYield: toBigIntValue(
+      commitment.accrued_yield ?? commitment.accruedYield ?? 0n,
+      'accruedYield',
+    ),
     risk: normalizeEnumString(commitment.risk, 'Balanced'),
     status: normalizeEnumString(commitment.status, 'Created'),
-    maturity:
-      typeof commitment.maturity === 'bigint'
-        ? commitment.maturity
-        : toBigIntValue(commitment.maturity),
-    penaltyBps: Number(commitment.penalty_bps ?? commitment.penaltyBps ?? 0),
-    complianceScore: Number(commitment.compliance_score ?? commitment.complianceScore ?? 100),
-    createdAt:
-      typeof commitment.created_at === 'bigint'
-        ? commitment.created_at
-        : typeof commitment.createdAt === 'bigint'
-          ? commitment.createdAt
-          : toBigIntValue(commitment.created_at ?? commitment.createdAt),
+    maturity: toBigIntValue(commitment.maturity ?? 0n, 'maturity'),
+    penaltyBps: toBoundedInt(
+      commitment.penalty_bps ?? commitment.penaltyBps ?? 0,
+      'penaltyBps',
+      0,
+      MAX_PENALTY_BPS,
+    ),
+    complianceScore: toBoundedInt(
+      commitment.compliance_score ?? commitment.complianceScore ?? 100,
+      'complianceScore',
+      0,
+      MAX_COMPLIANCE_SCORE,
+    ),
+    createdAt: toBigIntValue(commitment.created_at ?? commitment.createdAt ?? 0n, 'createdAt'),
     metadata: normalizeMetadata(commitment.metadata),
   };
 }
@@ -242,11 +274,13 @@ export function normalizeAttestation(raw: unknown): OnChainAttestation {
   const attestation = isRecord<RawAttestation>(raw) ? raw : {};
   return {
     attestor: String(attestation.attestor ?? ''),
-    complianceScore: Number(attestation.compliance_score ?? attestation.complianceScore ?? 0),
-    timestamp:
-      typeof attestation.timestamp === 'bigint'
-        ? attestation.timestamp
-        : toBigIntValue(attestation.timestamp),
+    complianceScore: toBoundedInt(
+      attestation.compliance_score ?? attestation.complianceScore ?? 0,
+      'complianceScore',
+      0,
+      MAX_COMPLIANCE_SCORE,
+    ),
+    timestamp: toBigIntValue(attestation.timestamp ?? 0n, 'timestamp'),
   };
 }
 
@@ -272,12 +306,7 @@ export function normalizeDispute(raw: unknown): OnChainDispute | null {
     reasonCategory: category,
     reasonCode: code,
     reasonText: String(dispute.reason_text ?? dispute.reasonText ?? ''),
-    disputedAt:
-      typeof dispute.disputed_at === 'bigint'
-        ? dispute.disputed_at
-        : typeof dispute.disputedAt === 'bigint'
-          ? dispute.disputedAt
-          : toBigIntValue(dispute.disputed_at ?? dispute.disputedAt),
+    disputedAt: toBigIntValue(dispute.disputed_at ?? dispute.disputedAt ?? 0n, 'disputedAt'),
     disputedBy: String(dispute.disputed_by ?? dispute.disputedBy ?? ''),
   };
 }
