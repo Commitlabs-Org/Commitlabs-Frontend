@@ -364,6 +364,30 @@ fn ownership_offer_and_cancel() {
 }
 
 #[test]
+fn cancel_without_offer_returns_no_pending_transfer() {
+    let (env, client, admin, _fee_recipient, token) = setup();
+    let owner = Address::generate(&env);
+
+    let commitment_id = create_funded_commitment(&env, &client, &owner, &admin, &token);
+
+    let result = client.try_cancel_ownership_transfer(&commitment_id);
+    assert_eq!(result, Err(Ok(Error::NoPendingTransfer)));
+}
+
+#[test]
+fn cancel_without_offer_emits_no_event() {
+    let (env, client, admin, _fee_recipient, token) = setup();
+    let owner = Address::generate(&env);
+
+    let commitment_id = create_funded_commitment(&env, &client, &owner, &admin, &token);
+
+    let event_count_before = env.events().all().len();
+    let result = client.try_cancel_ownership_transfer(&commitment_id);
+    assert_eq!(result, Err(Ok(Error::NoPendingTransfer)));
+    assert_eq!(env.events().all().len(), event_count_before);
+}
+
+#[test]
 fn accept_ownership_fails_with_wrong_address() {
     let (env, client, admin, _fee_recipient, token) = setup();
     let owner = Address::generate(&env);

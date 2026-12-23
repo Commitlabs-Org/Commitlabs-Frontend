@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  filterAndSortCommitments,
   loadCommitments,
   fromOnChain,
+  normalizeCommitmentFilters,
   normalizeStoredAmount,
   projectedYield,
   resetCommitments,
@@ -227,5 +229,87 @@ describe('fromOnChain', () => {
       penalty: 2.5,
       accrued_yield: '123',
     });
+  });
+});
+
+describe('filterAndSortCommitments', () => {
+  const DAY = 86_400_000;
+  const now = Date.UTC(2026, 0, 1);
+  const item = (overrides: Partial<Commitment> & { id: string }): Commitment => ({
+    ...base,
+    createdAt: now,
+    ...overrides,
+  });
+
+  it('sorts by bigint amount, not floats or strings', () => {
+    const list = [
+      item({ id: 'large', amount: '9007199254740993' }),
+      item({ id: 'ten', amount: '10' }),
+      item({ id: 'small', amount: '9' }),
+      item({ id: 'nearly-equal', amount: '9007199254740992' }),
+    ];
+    expect(filterAndSortCommitments(list, { sort: 'amount' }, now).map((c) => c.id)).toEqual([
+      'small',
+      'ten',
+      'nearly-equal',
+      'large',
+    ]);
+  });
+
+  it('ignores invalid status and sort params and falls back to defaults', () => {
+    const list = [
+      item({ id: 'active', status: 'active', createdAt: now - DAY }),
+      item({ id: 'disputed', status: 'disputed', createdAt: now - 2 * DAY }),
+    ];
+    expect(normalizeCommitmentFilters({ status: 'bogus', sort: 'bogus', q: '  ' })).toEqual({
+      q: '',
+      status: 'all',
+      sort: 'maturity',
+    });
+    expect(filterAndSortCommitments(list, { status: 'bogus', sort: 'bogus' }, now)).toHaveLength(2);
+  });
+
+  it('matured filter uses effectiveStatus', () => {
+    const list = [
+      item({ id: 'became-matured', status: 'active', durationDays: 10, createdAt: now - 20 * DAY }),
+      item({ id: 'still-active', status: 'active', durationDays: 100, createdAt: now - 20 * DAY }),
+      item({ id: 'matured', status: 'matured', durationDays: 10, createdAt: now - 30 * DAY }),
+    ];
+    expect(
+      filterAndSortCommitments(list, { status: 'matured' }, now).map((c) => c.id),
+    ).toEqual(['matured', 'became-matured']);
+  });
+
+  it('searches id and asset case-insensitively without mutating the input', () => {
+    const list = [
+      item({ id: 'CMT-Alpha', asset: 'USDC' }),
+      item({ id: 'CMT-Beta', asset: 'xlm' }),
+    ];
+    const snapshot = [...list];
+    expect(filterAndSortCommitments(list, { q: 'alpha' }, now).map((c) => c.id)).toEqual([
+      'CMT-Alpha',
+    ]);
+    expect(filterAndSortCommitments(list, { q: 'XLM' }, now).map((c) => c.id)).toEqual([
+      'CMT-Beta',
+    ]);
+    expect(list).toEqual(snapshot);
+  });
+
+  it('sorts by maturity ascending and created newest first', () => {
+    const list = [
+      item({ id: 'later', createdAt: now - 30 * DAY, durationDays: 60 }),
+      item({ id: 'newer', createdAt: now - DAY, durationDays: 10 }),
+      item({ id: 'older', createdAt: now - 20 * DAY, durationDays: 10 }),
+    ];
+    expect(filterAndSortCommitments(list, { sort: 'maturity' }, now).map((c) => c.id)).toEqual([
+      'older',
+      'newer',
+      'later',
+    ]);
+    expect(filterAndSortCommitments(list, { sort: 'created' }, now).map((c) => c.id)).toEqual([
+      'newer',
+      'older',
+      'later',
+    ]);
   });
 });

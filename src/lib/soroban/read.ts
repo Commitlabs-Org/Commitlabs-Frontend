@@ -401,9 +401,14 @@ export async function getCommitment(
   return normalizeCommitment(raw);
 }
 
+/** Default page size for `getAttestationsPage` / the detail page. */
+export const ATTESTATION_PAGE_SIZE = 20;
+
 /**
  * Reads historical compliance attestations for a commitment.
- * Returns array sorted newest first.
+ * Returns array sorted newest first. Kept for compatibility: the contract
+ * returns at most `MAX_ATTESTATIONS_STORED` (64) records; use
+ * `getAttestationsPage` + `getAttestationCount` for pagination.
  */
 export async function getAttestations(
   id: string | bigint,
@@ -416,6 +421,52 @@ export async function getAttestations(
   const values: unknown[] = Array.isArray(raw) ? raw : [];
   const list: OnChainAttestation[] = values.map(normalizeAttestation);
   return list.sort((a, b) => (b.timestamp > a.timestamp ? 1 : b.timestamp < a.timestamp ? -1 : 0));
+}
+
+/**
+ * Reads a page of attestation history using the contract's paged getter.
+ *
+ * Records are returned newest-first (start = 0 is the newest stored record).
+ * The contract caps `limit` at `MAX_ATTESTATIONS_PAGE_LIMIT` (64).
+ */
+export async function getAttestationsPage(
+  id: string | bigint,
+  start: number,
+  limit: number = ATTESTATION_PAGE_SIZE,
+  optionsOrServer?: ReadOptions | SimulationServer,
+  contractId?: string,
+): Promise<OnChainAttestation[]> {
+  const u64Val = BigInt(id);
+  const startVal = Math.max(0, Math.floor(start));
+  const limitVal = Math.max(0, Math.floor(limit));
+  const args = [
+    nativeToScVal(u64Val, { type: 'u64' }),
+    nativeToScVal(startVal, { type: 'u32' }),
+    nativeToScVal(limitVal, { type: 'u32' }),
+  ];
+  const raw = await simulateEscrowRead('get_attestations_page', args, optionsOrServer, contractId);
+  const values: unknown[] = Array.isArray(raw) ? raw : [];
+  return values.map(normalizeAttestation);
+}
+
+/**
+ * Reads the lifetime total number of attestations recorded for a commitment.
+ * This total includes records dropped from the contract's bounded ring buffer.
+ */
+export async function getAttestationCount(
+  id: string | bigint,
+  optionsOrServer?: ReadOptions | SimulationServer,
+  contractId?: string,
+): Promise<number> {
+  const u64Val = BigInt(id);
+  const scVal = nativeToScVal(u64Val, { type: 'u64' });
+  const raw = await simulateEscrowRead(
+    'get_attestation_count',
+    [scVal],
+    optionsOrServer,
+    contractId,
+  );
+  return Number(raw ?? 0);
 }
 
 /**
@@ -432,30 +483,15 @@ export async function getDispute(
   return normalizeDispute(raw);
 }
 
-export function formatRelativeTime(timestampSeconds: bigint | number, nowMs = Date.now()): string {
-  const tsMs =
-    typeof timestampSeconds === 'bigint'
-      ? Number(timestampSeconds) * 1000
-      : timestampSeconds * 1000;
-  const diffSec = Math.floor((nowMs - tsMs) / 1000);
-  if (diffSec < 0) return 'in the future';
-  if (diffSec < 60) return `${diffSec}s ago`;
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 30) return `${diffDays}d ago`;
-  const diffMonths = Math.floor(diffDays / 30);
-  return `${diffMonths}mo ago`;
-}
+/**
+ * @deprecated Use `formatRelativeTime` from `@/lib/i18n` for locale-aware
+ * output. This shim keeps existing call-sites working with the default `'en'`
+ * locale.
+ */
+export {
+  formatRelativeTime,
+  formatAbsoluteTime,
+} from '@/lib/i18n/formatTime';
 
-export function formatAbsoluteTime(timestampSeconds: bigint | number): string {
-  if (!timestampSeconds || timestampSeconds === 0n || timestampSeconds === 0) {
-    return 'Not set';
-  }
-  const date = new Date(Number(timestampSeconds) * 1000);
-  return date.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
-}
 
 

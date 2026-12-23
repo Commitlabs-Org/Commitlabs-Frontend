@@ -40,10 +40,16 @@ This project specifies its toolchain so contributors and CI run a consistent env
 
 ### End-to-End Tests (Playwright)
 
-Browser end-to-end tests live under `e2e/` and run against a production build in demo mode (`NEXT_PUBLIC_ESCROW_CONTRACT_ID` unset) using Chromium:
+Browser end-to-end tests live under `e2e/` and run against a production build using Chromium. The default `chromium` project runs in demo mode (`NEXT_PUBLIC_ESCROW_CONTRACT_ID` unset):
 
 1. Install the Chromium browser binary once: `npx playwright install chromium`
 2. Run the suite: `npm run e2e` (this builds and starts the app automatically via `playwright.config.ts`).
+
+The `chromium-onchain` project runs the on-chain flow specs against a build configured with a fake contract ID. Soroban RPC, Horizon, and Freighter are mocked by the specs; no testnet account or wallet extension is needed:
+
+```sh
+npm run e2e -- --project=chromium-onchain
+```
 
 ### Accessibility Testing (`vitest-axe`)
 

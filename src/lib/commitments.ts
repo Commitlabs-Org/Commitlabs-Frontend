@@ -112,7 +112,7 @@ const MAX_OWNER = 256;
 const MAX_TX_HASH = 128;
 
 const TYPE_IDS = new Set<string>(TYPES.map((t) => t.id));
-const STATUS_IDS = new Set<CommitmentStatus>([
+export const COMMITMENT_STATUSES: readonly CommitmentStatus[] = [
   'active',
   'pending_funding',
   'matured',
@@ -120,7 +120,8 @@ const STATUS_IDS = new Set<CommitmentStatus>([
   'exited',
   'disputed',
   'violated',
-]);
+];
+const STATUS_IDS = new Set<string>(COMMITMENT_STATUSES);
 
 export function specFor(type: CommitmentType): TypeSpec {
   return TYPES.find((t) => t.id === type) ?? TYPES[1]!;
@@ -190,6 +191,72 @@ export function effectiveStatus(c: Commitment, now = Date.now()): CommitmentStat
 export function progressOf(c: Commitment, now = Date.now()): number {
   const total = c.durationDays * DAY;
   return Math.max(0, Math.min(1, (now - c.createdAt) / total));
+}
+
+export type CommitmentStatusFilter = CommitmentStatus | 'all';
+export type CommitmentSort = 'maturity' | 'amount' | 'created';
+
+export const DEFAULT_COMMITMENT_STATUS: CommitmentStatusFilter = 'all';
+export const DEFAULT_COMMITMENT_SORT: CommitmentSort = 'maturity';
+
+export interface CommitmentFilterParams {
+  q?: string | null;
+  status?: string | null;
+  sort?: string | null;
+}
+
+export interface NormalizedCommitmentFilters {
+  q: string;
+  status: CommitmentStatusFilter;
+  sort: CommitmentSort;
+}
+
+/** Coerces untrusted URL/query values to supported filters; invalid values fall back to defaults. */
+export function normalizeCommitmentFilters(
+  params: CommitmentFilterParams = {},
+): NormalizedCommitmentFilters {
+  const status =
+    typeof params.status === 'string' &&
+    (params.status === 'all' || STATUS_IDS.has(params.status))
+      ? (params.status as CommitmentStatusFilter)
+      : DEFAULT_COMMITMENT_STATUS;
+  const sort =
+    params.sort === 'maturity' || params.sort === 'amount' || params.sort === 'created'
+      ? params.sort
+      : DEFAULT_COMMITMENT_SORT;
+  return {
+    q: typeof params.q === 'string' ? params.q.trim() : '',
+    status,
+    sort,
+  };
+}
+
+/**
+ * Filters by id/asset text and effective status, then sorts a copy.
+ * Maturity and amount are ascending (amount compares BigInt); created is newest first.
+ */
+export function filterAndSortCommitments(
+  list: readonly Commitment[],
+  params: CommitmentFilterParams = {},
+  now = Date.now(),
+): Commitment[] {
+  const { q, status, sort } = normalizeCommitmentFilters(params);
+  const needle = q.toLowerCase();
+  const filtered = list.filter((c) => {
+    if (status !== 'all' && effectiveStatus(c, now) !== status) return false;
+    if (!needle) return true;
+    return c.id.toLowerCase().includes(needle) || c.asset.toLowerCase().includes(needle);
+  });
+
+  return filtered.sort((a, b) => {
+    if (sort === 'amount') {
+      const left = BigInt(a.amount);
+      const right = BigInt(b.amount);
+      return left < right ? -1 : left > right ? 1 : 0;
+    }
+    if (sort === 'created') return b.createdAt - a.createdAt;
+    return maturityOf(a) - maturityOf(b);
+  });
 }
 
 /**

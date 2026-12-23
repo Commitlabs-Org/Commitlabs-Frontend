@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useWallet } from '@/components/WalletProvider';
 import { TxErrorNotice } from '@/components/TxErrorNotice';
-import type { Commitment } from '@/lib/commitments';
+import { projectedYield, type Commitment } from '@/lib/commitments';
 import {
   formatAmount,
   MIN_PARTIAL_WITHDRAWAL,
@@ -19,6 +19,7 @@ interface PartialExitDialogProps {
   open: boolean;
   commitment: Commitment | null;
   paused: boolean;
+  withinGrace?: boolean;
   onClose: () => void;
   onSuccess: (commitment: Commitment) => void;
 }
@@ -45,6 +46,8 @@ function validationMessage(reason: string | undefined): string | null {
       return 'This commitment has no withdrawable principal.';
     case 'invalid_penalty':
       return 'The commitment penalty is invalid.';
+    case 'invalid_yield':
+      return 'The commitment yield is invalid.';
     default:
       return null;
   }
@@ -54,6 +57,7 @@ export function PartialExitDialog({
   open,
   commitment,
   paused,
+  withinGrace = false,
   onClose,
   onSuccess,
 }: PartialExitDialogProps) {
@@ -96,9 +100,18 @@ export function PartialExitDialog({
   const blocked = isActionBlocked('refund_partial', paused);
   const ready = status === 'connected' && !!address && !!commitment;
   const parsed = parseAmount(input);
+  const accruedYield = commitment
+    ? BigInt(commitment.accrued_yield ?? commitment.accruedYield ?? projectedYield(commitment))
+    : 0n;
   const breakdownResult =
     parsed.ok && commitment
-      ? partialExitBreakdown(BigInt(commitment.amount), parsed.value, percentToBps(commitment.penalty))
+      ? partialExitBreakdown(
+          BigInt(commitment.amount),
+          parsed.value,
+          percentToBps(commitment.penalty),
+          accruedYield,
+          withinGrace,
+        )
       : null;
   const breakdown: PartialExitBreakdown | null =
     breakdownResult?.ok ? breakdownResult.value : null;
@@ -124,6 +137,7 @@ export function PartialExitDialog({
       onSuccess({
         ...commitment,
         amount: breakdown.remaining.toString(),
+        accrued_yield: breakdown.remainingYield.toString(),
         status: breakdown.remaining === 0n ? 'exited' : commitment.status,
       });
     } catch (err) {
@@ -201,6 +215,7 @@ export function PartialExitDialog({
           <div><dt>Penalty</dt><dd>{formatAmount(breakdown.penalty)} {commitment?.asset}</dd></div>
           <div><dt>You receive</dt><dd>{formatAmount(breakdown.refund)} {commitment?.asset}</dd></div>
           <div><dt>Remaining principal</dt><dd>{formatAmount(breakdown.remaining)} {commitment?.asset}</dd></div>
+          <div><dt>Remaining yield</dt><dd>{formatAmount(breakdown.remainingYield)} {commitment?.asset}</dd></div>
         </dl>
       )}
 

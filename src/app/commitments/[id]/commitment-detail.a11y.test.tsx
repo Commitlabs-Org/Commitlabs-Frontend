@@ -1,12 +1,34 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { axe } from '@/test/axe';
 import { NetworkProvider } from '@/components/NetworkProvider';
 import CommitmentDetailPage from './page';
 
+const walletState = vi.hoisted(() => ({ address: null as string | null }));
+
 vi.mock('@/components/WalletProvider', () => ({
-  useWallet: () => ({ status: 'disconnected', address: null }),
+  useWallet: () => ({
+    status: walletState.address ? 'connected' : 'disconnected',
+    address: walletState.address,
+  }),
 }));
+
+vi.mock('@/lib/protocol', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/protocol')>('@/lib/protocol');
+  return {
+    ...actual,
+    useProtocolParams: () => ({
+      params: {
+        penalties: { safe: 200, balanced: 500, aggressive: 1000 },
+        gracePeriodSeconds: 3600,
+        isFallback: true,
+      },
+      loading: false,
+      isFallback: true,
+      refresh: () => {},
+    }),
+  };
+});
 
 vi.mock('@/components/CommitmentTimeline', () => ({
   CommitmentTimeline: () => <section aria-label="Event timeline">Timeline</section>,
@@ -30,7 +52,7 @@ vi.mock('@/lib/soroban/read', () => ({
     penaltyBps: 500,
     status: 'Funded',
     createdAt: 1700000000,
-    maturity: 1710000000,
+    maturity: 4102444800,
     metadata: { strategy: 'balanced-v1' },
   }),
   getAttestations: vi.fn().mockResolvedValue([
@@ -47,6 +69,10 @@ vi.mock('@/lib/soroban/read', () => ({
 }));
 
 describe('Commitment detail page (/commitments/[id]) accessibility', () => {
+  beforeEach(() => {
+    walletState.address = null;
+  });
+
   it('has no axe violations when loaded', async () => {
     const { container } = render(
       <NetworkProvider>
@@ -68,6 +94,22 @@ describe('Commitment detail page (/commitments/[id]) accessibility', () => {
       </NetworkProvider>,
     );
     expect(await screen.findByRole('heading', { name: /Invalid Commitment ID/i })).toBeTruthy();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('has no axe violations for the owner action bar', async () => {
+    walletState.address = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+    const { container } = render(
+      <NetworkProvider>
+        <main id="main-content">
+          <CommitmentDetailPage params={{ id: '42' }} />
+        </main>
+      </NetworkProvider>,
+    );
+    await screen.findByRole('heading', { name: 'Owner actions' });
+    expect(
+      (screen.getByRole('button', { name: 'Early exit' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
     expect(await axe(container)).toHaveNoViolations();
   });
 });

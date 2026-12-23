@@ -4,6 +4,8 @@ import {
   validateCommitmentId,
   getCommitment,
   getAttestations,
+  getAttestationsPage,
+  getAttestationCount,
   getDispute,
   isNotFoundError,
   normalizeCommitment,
@@ -221,6 +223,76 @@ describe('Soroban read helpers with mocked simulation', () => {
     });
   });
 
+  describe('getAttestationsPage', () => {
+    it('returns normalized page records in the newest-first order from the contract', async () => {
+      const rawRecords = [
+        {
+          attestor: 'GATTESTOR22222222222222222222222222222222222222222222222',
+          compliance_score: 95,
+          timestamp: 1700000500n,
+        },
+        {
+          attestor: 'GATTESTOR33333333333333333333333333333333333333333333333',
+          compliance_score: 90,
+          timestamp: 1700000300n,
+        },
+      ];
+
+      mockServer.simulateTransaction.mockResolvedValue({
+        result: {
+          retval: nativeToScVal(rawRecords),
+        },
+      });
+
+      const res = await getAttestationsPage('7', 0, 20, mockServer);
+      expect(res).toEqual([
+        {
+          attestor: 'GATTESTOR22222222222222222222222222222222222222222222222',
+          complianceScore: 95,
+          timestamp: 1700000500n,
+        },
+        {
+          attestor: 'GATTESTOR33333333333333333333333333333333333333333333333',
+          complianceScore: 90,
+          timestamp: 1700000300n,
+        },
+      ]);
+      expect(mockServer.simulateTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns an empty list when the contract returns no page', async () => {
+      mockServer.simulateTransaction.mockResolvedValue({
+        result: {
+          retval: nativeToScVal([]),
+        },
+      });
+
+      await expect(getAttestationsPage('7', 20, 20, mockServer)).resolves.toEqual([]);
+    });
+  });
+
+  describe('getAttestationCount', () => {
+    it('returns the lifetime attestation total as a number', async () => {
+      mockServer.simulateTransaction.mockResolvedValue({
+        result: {
+          retval: nativeToScVal(75n),
+        },
+      });
+
+      await expect(getAttestationCount('7', mockServer)).resolves.toBe(75);
+    });
+
+    it('falls back to 0 when the contract returns no value', async () => {
+      mockServer.simulateTransaction.mockResolvedValue({
+        result: {
+          retval: nativeToScVal(0n),
+        },
+      });
+
+      await expect(getAttestationCount('7', mockServer)).resolves.toBe(0);
+    });
+  });
+
   describe('getDispute', () => {
     it('returns null when commitment has no dispute (None)', async () => {
       mockServer.simulateTransaction.mockResolvedValue({
@@ -277,3 +349,4 @@ describe('Soroban read helpers with mocked simulation', () => {
     });
   });
 });
+

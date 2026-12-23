@@ -19,6 +19,14 @@ import { TxError } from '@/lib/soroban/errors';
 import { penaltyOf, formatAmount } from '@/lib/amount';
 import { syncOwnerCommitments } from '@/lib/soroban/sync';
 
+const { replaceMock, searchParamsMock } = vi.hoisted(() => ({
+  replaceMock: vi.fn(),
+  searchParamsMock: { current: new URLSearchParams() },
+}));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: replaceMock }),
+  useSearchParams: () => searchParamsMock.current,
+}));
 vi.mock('@/lib/commitments', async (orig) => ({
   ...(await orig<typeof import('@/lib/commitments')>()),
   loadCommitments: () => ({ items: seed, dropped: 0, corrupt: false, storageUnavailable: false }),
@@ -91,6 +99,7 @@ let seed: Commitment[] = [];
 
 beforeEach(() => {
   vi.clearAllMocks();
+  searchParamsMock.current = new URLSearchParams();
   vi.mocked(syncOwnerCommitments).mockResolvedValue({ commitments: [], syncedAt: Date.now() });
   seed = [
     { ...base, id: 'CMT-DISPUTED', amount: '5000000000', durationDays: 30, createdAt: now - 10 * DAY, status: 'disputed' } as Commitment,
@@ -190,6 +199,13 @@ describe('dashboard dispute state', () => {
         accrued_yield: '200000000',
       } as Commitment,
     ];
+    vi.mocked(useProtocolStatus).mockReturnValue({
+      status: 'ok',
+      paused: false,
+      yieldPool: 100_000_000n,
+      fetchedAt: Date.now(),
+      refresh: vi.fn(),
+    });
 
     render(<DashboardPage />);
 
@@ -240,7 +256,7 @@ describe('dashboard pending funding state', () => {
     ];
 
     render(<DashboardPage />);
-    const card = (await screen.findByText('#42')).closest('.commit')!;
+    const card = (await screen.findByText('#42')).closest('.commit') as HTMLElement;
     expect(within(card).getByText(/Fund within \d+d \d+h/)).toBeDefined();
     expect(within(card).getByRole('button', { name: 'Fund now' })).toBeDefined();
     expect(within(card).getByRole('button', { name: 'Cancel' })).toBeDefined();
@@ -270,7 +286,7 @@ describe('dashboard pending funding state', () => {
     ];
 
     render(<DashboardPage />);
-    const card = (await screen.findByText('#43')).closest('.commit')!;
+    const card = (await screen.findByText('#43')).closest('.commit') as HTMLElement;
     expect(within(card).getByText('Funding window expired')).toBeDefined();
     expect(within(card).queryByRole('button', { name: 'Fund now' })).toBeNull();
     await user.click(within(card).getByRole('button', { name: 'Cancel' }));
@@ -553,6 +569,72 @@ describe('dashboard on-chain settlement', () => {
       screen.getAllByRole('status').some((s) => s.textContent === 'Commitment demo-1 settled'),
     ).toBe(true);
     expect(screen.getByText('demo-1').closest('.commit')!.textContent).toContain('settled');
+  });
+});
+
+describe('dashboard URL filters', () => {
+  it('restores search, status and sort from a deep link', async () => {
+    searchParamsMock.current = new URLSearchParams('q=active&status=active&sort=created');
+    seed = [
+      { ...base, id: 'CMT-ACTIVE', amount: '10000000000', durationDays: 100, createdAt: now - 40 * DAY, status: 'active' } as Commitment,
+      { ...base, id: 'CMT-DISPUTED', amount: '5000000000', durationDays: 30, createdAt: now - 10 * DAY, status: 'disputed' } as Commitment,
+    ];
+
+    render(<DashboardPage />);
+
+    expect(await screen.findByText('CMT-ACTIVE')).toBeDefined();
+    expect(screen.queryByText('CMT-DISPUTED')).toBeNull();
+    expect((screen.getByRole('searchbox', { name: 'Search commitments' }) as HTMLInputElement).value).toBe('active');
+    expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('active');
+    expect((screen.getByLabelText('Sort by') as HTMLSelectElement).value).toBe('created');
+  });
+
+  it('falls back to defaults for invalid query values', async () => {
+    searchParamsMock.current = new URLSearchParams('status=not-a-status&sort=not-a-sort');
+    render(<DashboardPage />);
+
+    expect(await screen.findByText('CMT-ACTIVE')).toBeDefined();
+    expect(screen.getByText('CMT-DISPUTED')).toBeDefined();
+    expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('all');
+    expect((screen.getByLabelText('Sort by') as HTMLSelectElement).value).toBe('maturity');
+  });
+
+  it('debounces search input into the URL', async () => {
+    const user = userEvent.setup();
+    render(<DashboardPage />);
+    await screen.findByText('CMT-ACTIVE');
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search commitments' }), 'usdc');
+    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith('/dashboard?q=usdc'));
+    expect(screen.getByText('CMT-ACTIVE')).toBeDefined();
+  });
+
+  it('updates the URL when status or sort changes', async () => {
+    const user = userEvent.setup();
+    render(<DashboardPage />);
+    await screen.findByText('CMT-ACTIVE');
+    const statusSelect = screen.getByLabelText('Status');
+    const sortSelect = screen.getByLabelText('Sort by');
+
+    await user.selectOptions(statusSelect, 'disputed');
+    expect(replaceMock).toHaveBeenCalledWith('/dashboard?status=disputed');
+
+    await user.selectOptions(sortSelect, 'amount');
+    expect(replaceMock).toHaveBeenCalledWith('/dashboard?sort=amount');
+  });
+
+  it('shows the filtered empty state, keeps totals for all commitments, and clear filters resets the URL', async () => {
+    const user = userEvent.setup();
+    searchParamsMock.current = new URLSearchParams('status=settled');
+    render(<DashboardPage />);
+
+    expect(await screen.findByText('No commitments match')).toBeDefined();
+    expect(screen.getByText(/Totals above include all commitments/)).toBeDefined();
+    expect(screen.getByText('Total locked').nextElementSibling?.textContent).toBe('1,500');
+    expect(screen.queryByText(/No commitments yet/)).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(replaceMock).toHaveBeenCalledWith('/dashboard');
   });
 });
 

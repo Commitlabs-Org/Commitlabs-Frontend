@@ -5,7 +5,9 @@ import Link from 'next/link';
 import {
   validateCommitmentId,
   getCommitment,
-  getAttestations,
+  getAttestationsPage,
+  getAttestationCount,
+  ATTESTATION_PAGE_SIZE,
   getDispute,
   isNotFoundError,
   formatRelativeTime,
@@ -19,6 +21,7 @@ import { explorerAccount, explorerContractUrl } from '@/lib/config';
 import { useNetwork } from '@/components/NetworkProvider';
 import { Skeleton } from '@/components/Skeleton';
 import { TransferPanel } from '@/components/TransferPanel';
+import { OwnerActions } from '@/components/OwnerActions';
 import { CommitmentTimeline } from '@/components/CommitmentTimeline';
 import { CopyButton } from '@/components/CopyButton';
 
@@ -39,7 +42,10 @@ export default function CommitmentDetailPage({ params }: PageProps) {
 
   const [commitment, setCommitment] = useState<OnChainCommitment | null>(null);
   const [attestations, setAttestations] = useState<OnChainAttestation[]>([]);
+  const [attestationTotal, setAttestationTotal] = useState(0);
+  const [attestationLoadingMore, setAttestationLoadingMore] = useState(false);
   const [dispute, setDispute] = useState<OnChainDispute | null>(null);
+  const [announcement, setAnnouncement] = useState('');
 
   const fetchData = useCallback(async () => {
     if (!validation.valid) {
@@ -52,14 +58,16 @@ export default function CommitmentDetailPage({ params }: PageProps) {
     setError(null);
 
     try {
-      const [cRecord, aRecords, dRecord] = await Promise.all([
+      const [cRecord, aRecords, aCount, dRecord] = await Promise.all([
         getCommitment(rawId),
-        getAttestations(rawId).catch(() => []),
+        getAttestationsPage(rawId, 0, ATTESTATION_PAGE_SIZE).catch(() => []),
+        getAttestationCount(rawId).catch(() => 0),
         getDispute(rawId).catch(() => null),
       ]);
 
       setCommitment(cRecord);
       setAttestations(aRecords);
+      setAttestationTotal(Math.max(aCount, aRecords.length));
       setDispute(dRecord);
     } catch (err: unknown) {
       if (isNotFoundError(err)) {
@@ -76,6 +84,31 @@ export default function CommitmentDetailPage({ params }: PageProps) {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  const handleLoadMoreAttestations = useCallback(async () => {
+    if (attestationLoadingMore) return;
+    setAttestationLoadingMore(true);
+    try {
+      const nextPage = await getAttestationsPage(rawId, attestations.length, ATTESTATION_PAGE_SIZE);
+      setAttestations((prev) => {
+        const seen = new Set(prev.map((att) => `${att.attestor}-${att.timestamp.toString()}`));
+        const fresh = nextPage.filter((att) => !seen.has(`${att.attestor}-${att.timestamp.toString()}`));
+        return [...prev, ...fresh];
+      });
+      // If the contract returned a short/empty page, trust the loaded count so
+      // the "Load more" button does not stay stuck on a stale lifetime total.
+      if (nextPage.length === 0) {
+        setAttestationTotal(attestations.length);
+      }
+    } catch {
+      // Keep the already-loaded attestations; the user can retry "Load more".
+    } finally {
+      setAttestationLoadingMore(false);
+    }
+  }, [rawId, attestations.length, attestationLoadingMore]);
+
+  const totalAttestationCount = Math.max(attestationTotal, attestations.length);
+  const hasMoreAttestations = attestations.length < totalAttestationCount;
 
   // State 1: Invalid ID format (Validation failure without calling RPC)
   if (!validation.valid) {
@@ -103,6 +136,9 @@ export default function CommitmentDetailPage({ params }: PageProps) {
   if (loading) {
     return (
       <div className="container page" aria-busy="true" aria-label="Loading commitment">
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </div>
         <div className="row between wrap">
           <div>
             <Skeleton width={260} height={36} />
@@ -212,6 +248,9 @@ export default function CommitmentDetailPage({ params }: PageProps) {
 
   return (
     <div className="container page">
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
       {/* Header & Status Bar */}
       <div className="row between wrap" style={{ marginBottom: '24px' }}>
         <div>
@@ -278,7 +317,7 @@ export default function CommitmentDetailPage({ params }: PageProps) {
             {commitment.complianceScore} / 100
           </b>
           <span className="muted small">
-            {attestations.length} attestation{attestations.length === 1 ? '' : 's'} recorded
+            {totalAttestationCount} attestation{totalAttestationCount === 1 ? '' : 's'} recorded
           </span>
         </div>
 
@@ -360,6 +399,9 @@ export default function CommitmentDetailPage({ params }: PageProps) {
           </li>
         </ul>
       </section>
+
+      {/* Section: Owner Actions (only rendered for the connected owner) */}
+      <OwnerActions commitment={commitment} onUpdated={fetchData} onAnnounce={setAnnouncement} />
 
       {/* Section: Timeline & Status Overview */}
       <section className="card mt" aria-labelledby="timeline-heading">
@@ -501,7 +543,8 @@ export default function CommitmentDetailPage({ params }: PageProps) {
             Compliance Attestations
           </h2>
           <span className="small muted">
-            {attestations.length} total attestation{attestations.length === 1 ? '' : 's'}
+            Showing {attestations.length} of {totalAttestationCount} attestation
+            {totalAttestationCount === 1 ? '' : 's'}
           </span>
         </div>
 
@@ -509,8 +552,7 @@ export default function CommitmentDetailPage({ params }: PageProps) {
           <div className="card center" style={{ marginTop: '16px', background: 'var(--bg2)' }}>
             <p className="muted">No compliance attestations recorded yet.</p>
             <p className="small muted">
-              Attestations recorded by authorized oracles or keepers will appear here in chronological
-              order.
+              Attestations recorded by authorized oracles or keepers will appear here, newest first.
             </p>
           </div>
         ) : (
@@ -567,6 +609,19 @@ export default function CommitmentDetailPage({ params }: PageProps) {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {hasMoreAttestations && (
+          <div className="row center-row mt">
+            <button
+              type="button"
+              className="btn"
+              onClick={handleLoadMoreAttestations}
+              disabled={attestationLoadingMore}
+            >
+              {attestationLoadingMore ? 'Loading...' : 'Load more'}
+            </button>
           </div>
         )}
       </section>
@@ -630,3 +685,4 @@ export default function CommitmentDetailPage({ params }: PageProps) {
     </div>
   );
 }
+

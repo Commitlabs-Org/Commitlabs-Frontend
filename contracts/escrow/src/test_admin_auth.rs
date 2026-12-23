@@ -1,7 +1,7 @@
 #![cfg(test)]
 extern crate std;
 
-use crate::{EscrowContract, EscrowContractClient, Error, RiskProfile};
+use crate::{DataKey, EscrowContract, EscrowContractClient, Error, RiskProfile};
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _, AuthorizedFunction, AuthorizedInvocation, MockAuth, MockAuthInvoke},
     Address, BytesN, Env, IntoVal, String, Symbol, Val,
@@ -193,6 +193,49 @@ fn non_admin_cannot_set_fee_recipient() {
 
     let result = client.try_set_fee_recipient(&new_recipient);
     assert!(result.is_err());
+}
+
+#[test]
+fn set_fee_recipient_rejects_contract_address() {
+    let (env, client, _admin, fee_recipient, _token, _attacker) = setup();
+
+    let result = client.try_set_fee_recipient(&client.address);
+    assert_eq!(result, Err(Ok(Error::Unauthorized)));
+
+    let stored_fee_recipient: Address = env.as_contract(&client.address, || {
+        env.storage()
+            .instance()
+            .get(&DataKey::FeeRecipient)
+            .unwrap()
+    });
+    assert_eq!(stored_fee_recipient, fee_recipient);
+}
+
+#[test]
+fn initialize_rejects_self_fee_recipient() {
+    let env: &'static Env = std::boxed::Box::leak(std::boxed::Box::new(Env::default()));
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, EscrowContract);
+    let client = EscrowContractClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    let token = env.register_stellar_asset_contract_v2(admin.clone());
+
+    let result = client.try_initialize(
+        &admin,
+        &token.address(),
+        &contract_id,
+        &200u32,
+        &300u32,
+        &500u32,
+    );
+    assert_eq!(result, Err(Ok(Error::Unauthorized)));
+
+    let initialized = env.as_contract(&contract_id, || {
+        env.storage().instance().has(&DataKey::Admin)
+    });
+    assert!(!initialized);
 }
 
 #[test]

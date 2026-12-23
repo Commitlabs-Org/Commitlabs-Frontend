@@ -7,8 +7,18 @@ import { Footer } from '@/components/Footer';
 import * as adminModule from '@/lib/soroban/admin';
 import * as walletHook from '@/components/WalletProvider';
 import * as statusHook from '@/components/ProtocolStatusProvider';
+import * as protocolStatusModule from '@/lib/soroban/protocol-status';
+import * as walletModule from '@/lib/wallet';
+import { submitPrepared } from '@/lib/soroban/tx';
 
 import { Keypair } from '@stellar/stellar-sdk';
+
+vi.mock('@/lib/soroban/tx', () => ({
+  invokeContract: vi.fn(),
+  prepareInvocation: vi.fn(),
+  simulateRead: vi.fn(),
+  submitPrepared: vi.fn(),
+}));
 
 const ADMIN_ADDRESS = Keypair.random().publicKey();
 const NON_ADMIN_ADDRESS = Keypair.random().publicKey();
@@ -16,6 +26,23 @@ const PENDING_ADMIN_ADDRESS = Keypair.random().publicKey();
 const VALID_FEE_RECIPIENT = Keypair.random().publicKey();
 
 const mockRefreshProtocolStatus = vi.fn().mockResolvedValue(undefined);
+const mockGetYieldPoolStatus = vi.fn();
+
+function fakePrepared(method: string, amount: bigint) {
+  return {
+    method,
+    args: method === 'withdraw_yield_pool' ? [ADMIN_ADDRESS, amount] : [amount],
+    rawArgs: [],
+    fee: 100_000n,
+    feeXlm: '0.0100000',
+    minResourceFee: 0n,
+    baseFee: 100_000n,
+    returnValue: null,
+    authEntries: [],
+    txXdr: 'xdr',
+    tx: { toXDR: () => 'xdr' },
+  };
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -33,6 +60,25 @@ beforeEach(() => {
   vi.spyOn(adminModule, 'setFeeRecipient').mockResolvedValue({ transactionHash: 'hash_fee' });
   vi.spyOn(adminModule, 'proposeAdmin').mockResolvedValue({ transactionHash: 'hash_propose' });
   vi.spyOn(adminModule, 'cancelAdminProposal').mockResolvedValue({ transactionHash: 'hash_cancel' });
+  vi.spyOn(adminModule, 'depositYieldPool').mockResolvedValue(
+    fakePrepared('deposit_yield_pool', 25_000_000n) as any,
+  );
+  vi.spyOn(adminModule, 'withdrawYieldPool').mockResolvedValue(
+    fakePrepared('withdraw_yield_pool', 50_000_000n) as any,
+  );
+  vi.mocked(submitPrepared).mockResolvedValue({ transactionHash: 'hash_pool' });
+
+  mockGetYieldPoolStatus.mockResolvedValue({
+    balance: 1_500_0000000n,
+    reserved: 500_0000000n,
+    available: 1_000_0000000n,
+  });
+  vi.spyOn(protocolStatusModule, 'getYieldPoolStatus').mockImplementation(mockGetYieldPoolStatus);
+
+  vi.spyOn(walletModule, 'fetchXlmBalance').mockResolvedValue({
+    status: 'success',
+    balance: '200.0000000',
+  });
 
   vi.spyOn(statusHook, 'useProtocolStatus').mockReturnValue({
     status: 'ok',
@@ -42,6 +88,16 @@ beforeEach(() => {
     refresh: mockRefreshProtocolStatus,
   });
 });
+
+function connectAsAdmin() {
+  vi.spyOn(walletHook, 'useWallet').mockReturnValue({
+    status: 'connected',
+    address: ADMIN_ADDRESS,
+    message: null,
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+  });
+}
 
 describe('Admin Page Gate and Controls', () => {
   it('non-admin wallet renders no write controls', async () => {
@@ -310,5 +366,129 @@ describe('Admin Page Gate and Controls', () => {
     fireEvent.click(confirmBtn);
 
     await screen.findByText(/Freighter rejected signature/i);
+  });
+
+  it('displays yield pool balance, reserved and available', async () => {
+    connectAsAdmin();
+    render(<AdminPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('yield-pool-balance').textContent).toBe('1,500 XLM'),
+    );
+    expect(screen.getByTestId('yield-pool-reserved').textContent).toBe('500 XLM');
+    expect(screen.getByTestId('yield-pool-available').textContent).toBe('1,000 XLM');
+    await waitFor(() =>
+      expect(screen.getByTestId('admin-xlm-balance').textContent).toBe('200 XLM'),
+    );
+  });
+
+  it('withdraw above available is blocked', async () => {
+    connectAsAdmin();
+    render(<AdminPage />);
+
+    const input = await screen.findByLabelText('Withdraw Amount (XLM)');
+    const submit = screen.getByRole('button', { name: 'Withdraw from Yield Pool' });
+    fireEvent.change(input, { target: { value: '1000.0000001' } });
+    fireEvent.click(submit);
+
+    await screen.findByText(/available yield pool balance of 1,000 XLM/i);
+    expect(adminModule.withdrawYieldPool).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Review transaction' })).toBeNull();
+  });
+
+  it('deposit above admin XLM balance is blocked', async () => {
+    connectAsAdmin();
+    render(<AdminPage />);
+
+    const input = await screen.findByLabelText('Deposit Amount (XLM)');
+    await waitFor(() =>
+      expect(screen.getByTestId('admin-xlm-balance').textContent).toBe('200 XLM'),
+    );
+    fireEvent.change(input, { target: { value: '200.0000001' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Deposit to Yield Pool' }));
+
+    await screen.findByText(/exceeds your XLM balance of 200 XLM/i);
+    expect(adminModule.depositYieldPool).not.toHaveBeenCalled();
+  });
+
+  it('forms disabled while paused', async () => {
+    vi.spyOn(adminModule, 'getIsPaused').mockResolvedValue(true);
+    connectAsAdmin();
+    render(<AdminPage />);
+
+    const depositInput = await screen.findByLabelText('Deposit Amount (XLM)');
+    const withdrawInput = screen.getByLabelText('Withdraw Amount (XLM)');
+    expect((depositInput as HTMLInputElement).disabled).toBe(true);
+    expect((withdrawInput as HTMLInputElement).disabled).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Deposit to Yield Pool' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Withdraw from Yield Pool' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it('preview dialog opens before signing and refreshes pool after success', async () => {
+    connectAsAdmin();
+    const updatedPool = {
+      balance: 1_525_0000000n,
+      reserved: 500_0000000n,
+      available: 1_025_0000000n,
+    };
+    mockGetYieldPoolStatus
+      .mockResolvedValueOnce({ balance: 1_500_0000000n, reserved: 500_0000000n, available: 1_000_0000000n })
+      .mockResolvedValue(updatedPool);
+
+    render(<AdminPage />);
+
+    const input = await screen.findByLabelText('Deposit Amount (XLM)');
+    await waitFor(() =>
+      expect(screen.getByTestId('admin-xlm-balance').textContent).toBe('200 XLM'),
+    );
+    fireEvent.change(input, { target: { value: '2.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Deposit to Yield Pool' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Review transaction' });
+    expect(dialog).toBeDefined();
+    expect(adminModule.depositYieldPool).toHaveBeenCalledWith({
+      amount: 25_000_000n,
+      caller: ADMIN_ADDRESS,
+    });
+    expect(submitPrepared).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign & submit' }));
+
+    await waitFor(() =>
+      expect(submitPrepared).toHaveBeenCalledWith(expect.objectContaining({ method: 'deposit_yield_pool' })),
+    );
+    await waitFor(() => expect(mockRefreshProtocolStatus).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByTestId('yield-pool-available').textContent).toBe('1,025 XLM'),
+    );
+    expect(mockGetYieldPoolStatus.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('withdraw opens preview, signs prepared invocation and refreshes pool', async () => {
+    connectAsAdmin();
+    render(<AdminPage />);
+
+    const input = await screen.findByLabelText('Withdraw Amount (XLM)');
+    fireEvent.change(input, { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw from Yield Pool' }));
+
+    await screen.findByRole('dialog', { name: 'Review transaction' });
+    expect(adminModule.withdrawYieldPool).toHaveBeenCalledWith({
+      to: ADMIN_ADDRESS,
+      amount: 50_000_000n,
+      caller: ADMIN_ADDRESS,
+    });
+    expect(submitPrepared).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign & submit' }));
+    await waitFor(() =>
+      expect(submitPrepared).toHaveBeenCalledWith(expect.objectContaining({ method: 'withdraw_yield_pool' })),
+    );
+    await waitFor(() => expect(mockRefreshProtocolStatus).toHaveBeenCalled());
   });
 });
