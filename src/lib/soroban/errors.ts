@@ -198,9 +198,10 @@ export class TxError extends Error {
       hint?: string;
       details?: string;
       transactionHash?: string;
+      cause?: unknown;
     } = {},
   ) {
-    super(message);
+    super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.name = 'TxError';
     this.kind = kind;
     this.code = options.code;
