@@ -2048,3 +2048,5 @@ mod test_attestation;
 mod test_penalty_math;
 #[cfg(test)]
 mod test_golden_math;
+#[cfg(test)]
+mod test_owner_reads;
