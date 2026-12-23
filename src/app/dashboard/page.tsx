@@ -68,6 +68,10 @@ interface SettlementSuccessNotice {
   transactionHash: string;
 }
 
+type PendingAction = { kind: 'exit' | 'remove' | 'fund' | 'cancel'; id: string };
+
+const WEEK_MS = 7 * 86_400_000;
+
 // Single source for the preview numbers shown in the exit dialog.
 function exitBreakdown(c: Commitment, gracePeriodSeconds = 0, now = Date.now()) {
   const principal = BigInt(c.amount);
@@ -99,11 +103,17 @@ export default function DashboardPage() {
   const isPaused = protocolStatus.status === 'ok' && protocolStatus.paused;
   const exitBlocked = isActionBlocked('early_exit', isPaused);
   const exitPauseReason = getActionPauseReason('early_exit', isPaused);
+  const fundBlocked = isActionBlocked('fund_escrow', isPaused);
   const [list, setList] = useState<Commitment[] | null>(null);
-  const [pending, setPending] = useState<{ kind: 'exit' | 'remove'; id: string } | null>(null);
+  const [pending, setPending] = useState<PendingAction | null>(null);
   const [exitPending, setExitPending] = useState(false);
   const [exitError, setExitError] = useState<unknown>(null);
   const [exitResult, setExitResult] = useState<ExitSuccessNotice | null>(null);
+  const [fundPending, setFundPending] = useState(false);
+  const [fundError, setFundError] = useState<unknown>(null);
+  const [cancelPending, setCancelPending] = useState(false);
+  const [cancelError, setCancelError] = useState<unknown>(null);
+  const [now, setNow] = useState(Date.now());
   const [settlingIds, setSettlingIds] = useState<ReadonlySet<string>>(new Set());
   const [settleError, setSettleError] = useState<unknown>(null);
   const [settleResult, setSettleResult] = useState<SettlementSuccessNotice | null>(null);
@@ -121,6 +131,11 @@ export default function DashboardPage() {
   const [disputeRecords, setDisputeRecords] = useState<Record<string, DisputeRecord>>({});
   const [disputeError, setDisputeError] = useState<unknown>(null);
   const syncRequest = useRef(0);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const reload = useCallback(() => {
     const result = loadCommitments();
@@ -319,6 +334,94 @@ export default function DashboardPage() {
       return;
     }
 
+    if (pending.kind === 'fund') {
+      if (
+        fundBlocked ||
+        !address ||
+        c.owner !== address ||
+        !/^\d+$/.test(c.id) ||
+        c.demo ||
+        Date.now() > c.createdAt + WEEK_MS
+      ) {
+        setPending(null);
+        setFundError(
+          new TxError(
+            'failed',
+            fundBlocked
+              ? getActionPauseReason('fund_escrow', isPaused) ?? 'Funding is temporarily paused.'
+              : Date.now() > c.createdAt + WEEK_MS
+                ? 'The funding window has expired.'
+                : !address || c.owner !== address
+                  ? 'Connect the wallet that owns this commitment to fund it.'
+                  : 'This commitment cannot be funded on-chain.',
+          ),
+        );
+        return;
+      }
+
+      setFundPending(true);
+      setFundError(null);
+      try {
+        const { fundCommitment } = await import('@/lib/soroban/create');
+        const result = await fundCommitment({ commitmentId: c.id, owner: address });
+        update(c.id, {
+          status: 'active',
+          txHash: result.txHash ?? c.txHash,
+        });
+        setPending(null);
+        setAnnouncement(`Commitment ${c.id} funded`);
+      } catch (err) {
+        setFundError(err);
+        setPending(null);
+      } finally {
+        setFundPending(false);
+      }
+      return;
+    }
+
+    if (pending.kind === 'cancel') {
+      const expired = Date.now() > c.createdAt + WEEK_MS;
+      const cancelBlocked = isActionBlocked('cancel_commitment', isPaused && !expired);
+      if (
+        cancelBlocked ||
+        !address ||
+        !/^\d+$/.test(c.id) ||
+        c.demo ||
+        (!expired && c.owner !== address)
+      ) {
+        setPending(null);
+        setCancelError(
+          new TxError(
+            'failed',
+            cancelBlocked
+              ? getActionPauseReason('cancel_commitment', true) ?? 'Cancellation is temporarily paused.'
+              : !address
+                ? 'Connect a wallet to cancel this commitment.'
+                : !expired && c.owner !== address
+                  ? 'Connect the wallet that owns this commitment to cancel it.'
+                  : 'This commitment cannot be cancelled on-chain.',
+          ),
+        );
+        return;
+      }
+
+      setCancelPending(true);
+      setCancelError(null);
+      try {
+        const { cancelCommitment } = await import('@/lib/soroban/escrow');
+        await cancelCommitment({ commitmentId: c.id, caller: address });
+        update(c.id, { status: 'exited', cancelled: true });
+        setPending(null);
+        setAnnouncement(`Unfunded commitment ${c.id} cancelled`);
+      } catch (err) {
+        setCancelError(err);
+        setPending(null);
+      } finally {
+        setCancelPending(false);
+      }
+      return;
+    }
+
     if (exitBlocked) {
       setPending(null);
       return;
@@ -482,6 +585,7 @@ export default function DashboardPage() {
 
   const live = list.filter((c) => ['active', 'matured'].includes(effectiveStatus(c)));
   const frozen = list.filter((c) => effectiveStatus(c) === 'disputed' || effectiveStatus(c) === 'violated');
+  const pendingFunding = list.filter((c) => effectiveStatus(c) === 'pending_funding');
   const locked = [...live, ...frozen].reduce((s, c) => s + BigInt(c.amount), 0n);
   const yieldTotal = [...live, ...frozen].reduce((s, c) => s + projectedYield(c), 0n);
   const matured = list.filter((c) => effectiveStatus(c) === 'matured').length;
@@ -515,6 +619,10 @@ export default function DashboardPage() {
         <div className="card metric">
           <span className="muted">Active commitments</span>
           <b>{live.length}</b>
+        </div>
+        <div className="card metric">
+          <span className="muted">Pending funding</span>
+          <b>{pendingFunding.length}</b>
         </div>
         {frozen.length > 0 && (
           <div className="card metric" style={{ borderColor: 'var(--warn)' }}>
@@ -611,12 +719,23 @@ export default function DashboardPage() {
             const pct = Math.round(progressOf(c) * 100);
             const shown = st === 'settled' || st === 'exited' ? 100 : pct;
             const left = Math.max(0, Math.ceil((maturityOf(c) - Date.now()) / 86_400_000));
+            const fundingDeadline = c.createdAt + WEEK_MS;
+            const fundingExpired = now > fundingDeadline;
+            const fundingHoursLeft = Math.max(0, Math.floor((fundingDeadline - now) / 3_600_000));
+            const fundingDays = Math.floor(fundingHoursLeft / 24);
+            const fundingHours = fundingHoursLeft % 24;
             const frozen = st === 'disputed' || st === 'violated';
             const ownerIsConnected = !!address && c.owner === address;
+            const cancelBlocked = isActionBlocked('cancel_commitment', isPaused && !fundingExpired);
+            const cancelPauseReason = getActionPauseReason(
+              'cancel_commitment',
+              isPaused && !fundingExpired,
+            );
             const isNearOrMatured =
               st === 'matured' ||
-              (st === 'active' && maturityOf(c) - Date.now() <= 7 * 86_400_000);
+              (st === 'active' && maturityOf(c) - Date.now() <= WEEK_MS);
             const isOnChain = !c.demo;
+            const canManagePending = isOnChain && /^\d+$/.test(c.id);
             const accruedYield = BigInt(c.accrued_yield ?? c.accruedYield ?? projectedYield(c));
             const payoutUncovered =
               isOnChain &&
@@ -631,7 +750,9 @@ export default function DashboardPage() {
                   <div>
                     <h3>
                       {fmtUnits(BigInt(c.amount))} {c.asset}{' '}
-                      <span className={`badge ${st}`}>{st}</span>
+                      <span className={`badge ${st}`}>
+                        {st === 'pending_funding' ? 'Pending funding' : st}
+                      </span>
                       {c.demo && <span className="badge demo">demo</span>}
                     </h3>
                     <p className="muted small">
@@ -684,6 +805,57 @@ export default function DashboardPage() {
                             {COVERAGE_WARNING_MESSAGE}
                           </span>
                         )}
+                      </div>
+                    )}
+                    {!frozen && st === 'pending_funding' && (
+                      <div className="row wrap" style={{ alignItems: 'center', gap: '8px' }}>
+                        {!fundingExpired && (
+                          <button
+                            className="btn btn-primary"
+                            disabled={fundBlocked || !canManagePending || !ownerIsConnected}
+                            title={
+                              fundBlocked
+                                ? getActionPauseReason('fund_escrow', isPaused)
+                                : !canManagePending
+                                  ? 'Only on-chain commitments can be funded.'
+                                  : !ownerIsConnected
+                                    ? 'Connect the wallet that owns this commitment to fund it.'
+                                    : undefined
+                            }
+                            onClick={() => {
+                              setFundError(null);
+                              setPending({ kind: 'fund', id: c.id });
+                            }}
+                          >
+                            Fund now
+                          </button>
+                        )}
+                        <button
+                          className="btn btn-ghost"
+                          disabled={
+                            cancelBlocked ||
+                            !address ||
+                            !canManagePending ||
+                            (!fundingExpired && !ownerIsConnected)
+                          }
+                          title={
+                            cancelBlocked
+                              ? cancelPauseReason
+                              : !canManagePending
+                                ? 'Only on-chain commitments can be cancelled.'
+                                : !address
+                                  ? 'Connect a wallet to cancel this commitment.'
+                                  : !fundingExpired && !ownerIsConnected
+                                    ? 'Only the owner can cancel before the funding window expires.'
+                                    : undefined
+                          }
+                          onClick={() => {
+                            setCancelError(null);
+                            setPending({ kind: 'cancel', id: c.id });
+                          }}
+                        >
+                          Cancel
+                        </button>
                       </div>
                     )}
                     {!frozen && st === 'active' && (
@@ -748,36 +920,44 @@ export default function DashboardPage() {
                     )}
                   </div>
                 </div>
-                <div
-                  className="bar"
-                  role="progressbar"
-                  aria-label={`Lock progress for ${c.id}`}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={shown}
-                  aria-valuetext={
-                    st === 'active'
-                      ? `${pct}% elapsed, ${left} day${left === 1 ? '' : 's'} left`
-                      : st === 'matured'
-                        ? '100% elapsed, matured'
-                        : st === 'settled'
-                          ? 'Settled'
-                          : st === 'disputed'
-                            ? 'Frozen — disputed, pending operator resolution'
-                            : st === 'violated'
-                              ? 'Frozen — violated, pending operator resolution'
-                              : 'Exited early'
-                  }
-                >
-                  <div style={{ width: `${shown}%` }} />
-                </div>
+                {st !== 'pending_funding' && (
+                  <div
+                    className="bar"
+                    role="progressbar"
+                    aria-label={`Lock progress for ${c.id}`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={shown}
+                    aria-valuetext={
+                      st === 'active'
+                        ? `${pct}% elapsed, ${left} day${left === 1 ? '' : 's'} left`
+                        : st === 'matured'
+                          ? '100% elapsed, matured'
+                          : st === 'settled'
+                            ? 'Settled'
+                            : st === 'disputed'
+                              ? 'Frozen — disputed, pending operator resolution'
+                              : st === 'violated'
+                                ? 'Frozen — violated, pending operator resolution'
+                                : c.cancelled
+                                  ? 'Cancelled before funding'
+                                  : 'Exited early'
+                    }
+                  >
+                    <div style={{ width: `${shown}%` }} />
+                  </div>
+                )}
                 <p className="muted small">
-                  {st === 'active'
-                    ? `${pct}% elapsed, ${left} day${left === 1 ? '' : 's'} to maturity`
-                    : st === 'matured'
-                      ? `Matured. Projected payout ${formatAmount(BigInt(c.amount) + projectedYield(c))} ${c.asset}`
-                      : st === 'settled'
-                        ? c.settlementAmount !== undefined ? (
+                  {st === 'pending_funding'
+                    ? fundingExpired
+                      ? 'Funding window expired'
+                      : `Fund within ${fundingDays}d ${fundingHours}h`
+                    : st === 'active'
+                      ? `${pct}% elapsed, ${left} day${left === 1 ? '' : 's'} to maturity`
+                      : st === 'matured'
+                        ? `Matured. Projected payout ${formatAmount(BigInt(c.amount) + projectedYield(c))} ${c.asset}`
+                        : st === 'settled'
+                          ? c.settlementAmount !== undefined ? (
                             <>
                               Settled with {formatAmount(BigInt(c.settlementAmount))} {c.asset} paid
                               {c.settlementTxHash && (
@@ -798,10 +978,12 @@ export default function DashboardPage() {
                           ) : (
                             `Settled with ${formatAmount(projectedYield(c))} ${c.asset} yield`
                           )
-                        : st === 'disputed' || st === 'violated'
-                          ? `Frozen. Only the operator can release or refund the funds after resolving the dispute.`
-                          : c.exitPenaltyAmount !== undefined
-                            ? (
+                          : st === 'disputed' || st === 'violated'
+                            ? `Frozen. Only the operator can release or refund the funds after resolving the dispute.`
+                            : c.cancelled
+                              ? 'Cancelled before funding.'
+                              : c.exitPenaltyAmount !== undefined
+                                ? (
                                 <>
                                   Exited early,{' '}
                                   {c.exitAmount !== undefined
@@ -823,8 +1005,8 @@ export default function DashboardPage() {
                                     </>
                                   )}
                                 </>
-                              )
-                            : `Exited early, ${formatAmount(exitBreakdown(c, gracePeriodSeconds).penaltyAmount)} ${c.asset} penalty paid`}
+                                    )
+                                  : `Exited early, ${formatAmount(exitBreakdown(c, gracePeriodSeconds).penaltyAmount)} ${c.asset} penalty paid`}
                 </p>
               </article>
             );
@@ -834,20 +1016,40 @@ export default function DashboardPage() {
 
       <ConfirmDialog
         open={!!pending && !!target}
-        title={pending?.kind === 'exit' ? 'Exit early?' : 'Remove commitment?'}
+        title={
+          pending?.kind === 'exit'
+            ? 'Exit early?'
+            : pending?.kind === 'fund'
+              ? 'Fund commitment?'
+              : pending?.kind === 'cancel'
+                ? 'Cancel unfunded commitment?'
+                : 'Remove commitment?'
+        }
         description={
           pending?.kind === 'exit'
             ? breakdown?.inGracePeriod
               ? 'This commitment is within the grace period, so the early exit penalty is waived. This action cannot be undone.'
               : 'Exiting early forfeits part of your principal and cannot be undone.'
-            : target
-              ? `Remove ${target.id} from your dashboard. This cannot be undone.`
-              : undefined
+            : pending?.kind === 'fund'
+              ? 'Fund this commitment now to start its lock period. This action transfers the commitment amount from your wallet.'
+              : pending?.kind === 'cancel'
+                ? 'Cancel this unfunded commitment? This action cannot be undone.'
+                : target
+                  ? `Remove ${target.id} from your dashboard. This cannot be undone.`
+                  : undefined
         }
-        confirmLabel={pending?.kind === 'exit' ? 'Exit early' : 'Remove'}
+        confirmLabel={
+          pending?.kind === 'exit'
+            ? 'Exit early'
+            : pending?.kind === 'fund'
+              ? 'Fund now'
+              : pending?.kind === 'cancel'
+                ? 'Cancel commitment'
+                : 'Remove'
+        }
         cancelLabel="Keep commitment"
-        pending={exitPending}
-        destructive
+        pending={exitPending || fundPending || cancelPending}
+        destructive={pending?.kind === 'exit' || pending?.kind === 'cancel' || pending?.kind === 'remove'}
         onConfirm={confirmPending}
         onCancel={() => setPending(null)}
       >
@@ -908,6 +1110,32 @@ export default function DashboardPage() {
             className="btn btn-ghost btn-sm"
             style={{ marginLeft: '10px' }}
             onClick={() => setExitError(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {fundError != null && (
+        <div className="notice" role="alert">
+          <TxErrorNotice error={fundError} />
+          <button
+            className="btn btn-ghost btn-sm"
+            style={{ marginLeft: '10px' }}
+            onClick={() => setFundError(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {cancelError != null && (
+        <div className="notice" role="alert">
+          <TxErrorNotice error={cancelError} />
+          <button
+            className="btn btn-ghost btn-sm"
+            style={{ marginLeft: '10px' }}
+            onClick={() => setCancelError(null)}
           >
             Dismiss
           </button>

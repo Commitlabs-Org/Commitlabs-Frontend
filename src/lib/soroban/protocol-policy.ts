@@ -29,6 +29,7 @@ export type EscrowAction =
   | 'refund'
   | 'refund_partial'
   | 'early_exit'
+  | 'cancel_commitment'
   | 'release'
   | 'settle'
   | 'transfer_ownership'
@@ -51,6 +52,7 @@ export interface ActionPolicy {
  * - refund: L712 (checks is_paused_internal -> Error::Paused)
  * - refund_partial: L723 (checks is_paused_internal -> Error::Paused)
  * - early_exit: applies refund under the hood (checks is_paused_internal -> Error::Paused)
+ * - cancel_commitment: checks pause only for owner cancellation before funding expiry
  * - release: does NOT check pause on-chain (remains active for mature payouts)
  * - settle: does NOT check pause on-chain (remains active for mature payouts)
  */
@@ -90,6 +92,12 @@ export const ACTION_POLICIES: Record<EscrowAction, ActionPolicy> = {
     pausedBlocked: true,
     pausedReason: 'Early exits are temporarily disabled while the contract is paused.',
     contractDoc: 'contracts/escrow/src/lib.rs: early_exit / refund checks is_paused_internal',
+  },
+  cancel_commitment: {
+    action: 'cancel_commitment',
+    pausedBlocked: true,
+    pausedReason: 'Owner cancellation is temporarily disabled while the contract is paused.',
+    contractDoc: 'contracts/escrow/src/lib.rs: cancel_commitment checks pause before funding expiry',
   },
   release: {
     action: 'release',

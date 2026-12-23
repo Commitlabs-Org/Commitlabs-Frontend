@@ -15,6 +15,7 @@ import {
   decodeEarlyExitResult,
   settleCommitment,
   decodeSettlementResult,
+  cancelCommitment,
 } from '../escrow';
 import { invokeContract, simulateRead } from '../tx';
 
@@ -339,6 +340,29 @@ describe('settleCommitment', () => {
       settlementAmount: 9_000n,
       finalStatus: 'SETTLED',
     });
+  });
+});
+
+describe('cancelCommitment', () => {
+  it('rejects non-on-chain commitment ids', async () => {
+    await expect(cancelCommitment({ commitmentId: 'CMT-1', caller })).rejects.toThrow(
+      'not on-chain',
+    );
+    expect(invokeContract).not.toHaveBeenCalled();
+  });
+
+  it('encodes the commitment id and caller for cancel_commitment', async () => {
+    vi.mocked(invokeContract).mockResolvedValue({ transactionHash: 'tx-cancel-123' });
+
+    const result = await cancelCommitment({ commitmentId: '42', caller });
+
+    const call = vi.mocked(invokeContract).mock.calls[0]![0];
+    expect(call.method).toBe('cancel_commitment');
+    expect(scValToNative(call.args[0]!)).toBe(42n);
+    expect(scValToNative(call.args[1]!)).toBe(caller);
+    expect(call.source).toBe(caller);
+    expect(call.signer).toBe(caller);
+    expect(result).toEqual({ transactionHash: 'tx-cancel-123' });
   });
 });
 

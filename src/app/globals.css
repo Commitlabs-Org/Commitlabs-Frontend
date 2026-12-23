@@ -197,6 +197,7 @@ h2:focus { outline: none; }
 .metric b { font-size: 1.7rem; }
 .badge { font-size: .72rem; padding: 2px 10px; border-radius: 999px; text-transform: uppercase; letter-spacing: .05em; vertical-align: middle; border: 1px solid var(--line); }
 .badge.active { color: var(--accent); border-color: var(--accent); }
+.badge.pending_funding { color: var(--warn); border-color: var(--warn); }
 .badge.matured { color: var(--warn); border-color: var(--warn); }
 .badge.settled { color: var(--ok); border-color: var(--ok); }
 .badge.exited { color: var(--danger); border-color: var(--danger); }

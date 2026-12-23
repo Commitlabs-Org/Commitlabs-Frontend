@@ -72,6 +72,7 @@ export function mergeCommitments(local: Commitment[], chain: Commitment[]): Comm
       ...chainCommitment,
       txHash: existing.txHash ?? chainCommitment.txHash,
       ...(existing.demo ? { demo: true } : {}),
+      ...(existing.cancelled ? { cancelled: true } : {}),
       ...(existing.dispute ? { dispute: existing.dispute } : {}),
       ...(existing.exitAmount !== undefined ? { exitAmount: existing.exitAmount } : {}),
       ...(existing.exitPenaltyAmount !== undefined

@@ -3,7 +3,14 @@ import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Commitment } from '@/lib/commitments';
 import DashboardPage from '../page';
-import { getDispute, openDispute, earlyExitCommitment, settleCommitment } from '@/lib/soroban/escrow';
+import {
+  getDispute,
+  openDispute,
+  earlyExitCommitment,
+  settleCommitment,
+  cancelCommitment,
+} from '@/lib/soroban/escrow';
+import { fundCommitment } from '@/lib/soroban/create';
 import { useProtocolParams } from '@/lib/protocol';
 import { useProtocolStatus } from '@/components/ProtocolStatusProvider';
 import { TxError } from '@/lib/soroban/errors';
@@ -18,6 +25,9 @@ vi.mock('@/lib/commitments', async (orig) => ({
 vi.mock('@/lib/soroban/sync', () => ({
   mergeCommitments: (local: Commitment[], chain: Commitment[]) => [...local, ...chain],
   syncOwnerCommitments: vi.fn(),
+}));
+vi.mock('@/lib/soroban/create', () => ({
+  fundCommitment: vi.fn(),
 }));
 vi.mock('@/components/WalletProvider', () => ({
   useWallet: () => ({ status: 'connected', address: 'GCALLER', message: null }),
@@ -42,6 +52,7 @@ vi.mock('@/lib/soroban/escrow', async (importOriginal) => {
     openDispute: vi.fn(),
     earlyExitCommitment: vi.fn(),
     settleCommitment: vi.fn(),
+    cancelCommitment: vi.fn(),
     MAX_DISPUTE_REASON: 1000,
   };
 });
@@ -94,6 +105,8 @@ beforeEach(() => {
     settlementAmount: 5_250_000_000n,
     finalStatus: 'SETTLED',
   });
+  vi.mocked(fundCommitment).mockResolvedValue({ txHash: 'fund-tx-hash' });
+  vi.mocked(cancelCommitment).mockResolvedValue({ transactionHash: 'cancel-tx-hash' });
   vi.mocked(useProtocolParams).mockReturnValue({
     params: {
       penalties: { safe: 200, balanced: 500, aggressive: 1000 },
@@ -202,6 +215,63 @@ describe('dashboard dispute state', () => {
       expect(
         screen.getByText('Commitment CMT-ACTIVE is now disputed — funds are frozen until resolved.'),
       ).toBeDefined(),
+    );
+  });
+});
+
+describe('dashboard pending funding state', () => {
+  it('shows Fund and Cancel without lock progress or active commitment actions', async () => {
+    const user = userEvent.setup();
+    seed = [
+      {
+        ...base,
+        id: '42',
+        amount: '10000000000',
+        durationDays: 30,
+        createdAt: Date.now() - DAY,
+        status: 'pending_funding',
+      } as Commitment,
+    ];
+
+    render(<DashboardPage />);
+    const card = (await screen.findByText('#42')).closest('.commit')!;
+    expect(within(card).getByText(/Fund within \d+d \d+h/)).toBeDefined();
+    expect(within(card).getByRole('button', { name: 'Fund now' })).toBeDefined();
+    expect(within(card).getByRole('button', { name: 'Cancel' })).toBeDefined();
+    expect(within(card).queryByRole('progressbar')).toBeNull();
+    expect(within(card).queryByRole('button', { name: 'Settle' })).toBeNull();
+    expect(within(card).queryByRole('button', { name: 'Early exit' })).toBeNull();
+
+    await user.click(within(card).getByRole('button', { name: 'Fund now' }));
+    const dialog = screen.getByRole('dialog', { name: 'Fund commitment?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Fund now' }));
+    await waitFor(() =>
+      expect(fundCommitment).toHaveBeenCalledWith({ commitmentId: '42', owner: 'GCALLER' }),
+    );
+  });
+
+  it('shows Cancel only after the funding window expires', async () => {
+    const user = userEvent.setup();
+    seed = [
+      {
+        ...base,
+        id: '43',
+        amount: '10000000000',
+        durationDays: 30,
+        createdAt: Date.now() - 8 * DAY,
+        status: 'pending_funding',
+      } as Commitment,
+    ];
+
+    render(<DashboardPage />);
+    const card = (await screen.findByText('#43')).closest('.commit')!;
+    expect(within(card).getByText('Funding window expired')).toBeDefined();
+    expect(within(card).queryByRole('button', { name: 'Fund now' })).toBeNull();
+    await user.click(within(card).getByRole('button', { name: 'Cancel' }));
+    const dialog = screen.getByRole('dialog', { name: 'Cancel unfunded commitment?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel commitment' }));
+    await waitFor(() =>
+      expect(cancelCommitment).toHaveBeenCalledWith({ commitmentId: '43', caller: 'GCALLER' }),
     );
   });
 });

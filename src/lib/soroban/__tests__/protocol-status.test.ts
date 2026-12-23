@@ -126,6 +126,7 @@ describe('policy table documentation and action gating', () => {
     'refund',
     'refund_partial',
     'early_exit',
+    'cancel_commitment',
     'release',
     'settle',
     'transfer_ownership',
@@ -156,6 +157,7 @@ describe('policy table documentation and action gating', () => {
     expect(isActionBlocked('refund', true)).toBe(true);
     expect(isActionBlocked('refund_partial', true)).toBe(true);
     expect(isActionBlocked('early_exit', true)).toBe(true);
+    expect(isActionBlocked('cancel_commitment', true)).toBe(true);
     expect(isActionBlocked('transfer_ownership', true)).toBe(true);
 
     // Actions NOT blocked when paused (settlement and transfer accept/cancel remain open)

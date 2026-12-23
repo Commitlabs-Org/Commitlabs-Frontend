@@ -85,6 +85,15 @@ export interface SettleCommitmentResult {
   finalStatus: string;
 }
 
+export interface CancelCommitmentParams {
+  commitmentId: string;
+  caller: string;
+}
+
+export interface CancelCommitmentResult {
+  transactionHash: string;
+}
+
 export interface RefundPartialParams {
   commitmentId: string;
   caller: string;
@@ -434,6 +443,35 @@ export async function settleCommitment({
     transactionHash: res.transactionHash,
     ...decoded,
   };
+}
+
+/**
+ * Cancel an unfunded on-chain commitment via
+ * `cancel_commitment(commitment_id, caller)`. The caller must be the owner
+ * before the funding deadline; cancellation is permissionless after expiry.
+ */
+export async function cancelCommitment({
+  commitmentId,
+  caller,
+}: CancelCommitmentParams): Promise<CancelCommitmentResult> {
+  const id = toCommitmentId(commitmentId);
+  if (id === null) {
+    throw new TxError('failed', 'This commitment is not on-chain and cannot be cancelled.', {
+      hint: 'Only on-chain commitments with a numeric id can be cancelled via the contract.',
+    });
+  }
+
+  const res = await invokeContract({
+    method: 'cancel_commitment',
+    args: [
+      nativeToScVal(BigInt(id), { type: 'u64' }),
+      nativeToScVal(Address.fromString(caller)),
+    ],
+    source: caller,
+    signer: caller,
+  });
+
+  return { transactionHash: res.transactionHash };
 }
 
 /**
