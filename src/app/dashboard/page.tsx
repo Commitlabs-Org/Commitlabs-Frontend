@@ -1206,6 +1206,9 @@ export default function DashboardPage() {
         open={!!partialExitDialog}
         commitment={partialExitDialog}
         paused={isPaused}
+        withinGrace={
+          partialExitDialog ? exitBreakdown(partialExitDialog, gracePeriodSeconds).inGracePeriod : false
+        }
         onClose={() => setPartialExitDialog(null)}
         onSuccess={handlePartialExit}
       />

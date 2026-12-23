@@ -258,6 +258,90 @@ fn test_refund_partial_minimums_and_balances() {
 }
 
 #[test]
+fn partial_refund_prorates_yield_and_reservation() {
+    let env = Env::default();
+    let f = TestFixture::new(&env);
+
+    let principal = 50_000_000;
+    let id = f.create_and_fund(principal, 500);
+    let initial_yield = f.client.get_commitment(&id).accrued_yield;
+    assert!(initial_yield > 0);
+    let pool_before = f.client.get_yield_pool_status();
+    assert_eq!(pool_before.reserved, initial_yield);
+
+    f.client.refund_partial(&id, &20_000_000);
+    let expected_yield = initial_yield * 30_000_000 / principal;
+    let c = f.client.get_commitment(&id);
+    assert_eq!(c.amount, 30_000_000);
+    assert_eq!(c.accrued_yield, expected_yield);
+    let status = f.client.get_yield_pool_status();
+    assert_eq!(status.balance, pool_before.balance);
+    assert_eq!(status.reserved, expected_yield);
+
+    f.client.refund_partial(&id, &10_000_000);
+    let expected_yield_2 = expected_yield * 20_000_000 / 30_000_000;
+    let c2 = f.client.get_commitment(&id);
+    assert_eq!(c2.amount, 20_000_000);
+    assert_eq!(c2.accrued_yield, expected_yield_2);
+    let status2 = f.client.get_yield_pool_status();
+    assert_eq!(status2.balance, pool_before.balance);
+    assert_eq!(status2.reserved, expected_yield_2);
+}
+
+#[test]
+fn partial_refund_in_grace_has_no_penalty() {
+    let env = Env::default();
+    let f = TestFixture::new(&env);
+
+    let principal = 50_000_000;
+    let id = f.create_and_fund(principal, 500);
+    let initial_yield = f.client.get_commitment(&id).accrued_yield;
+    f.client.set_grace_period(&3600u64);
+    let maturity = f.client.get_commitment(&id).maturity;
+    f.env.ledger().with_mut(|l| l.timestamp = maturity - 100);
+
+    let owner_before = f.sac.balance(&f.owner);
+    let fee_before = f.sac.balance(&f.fee_recipient);
+    let refund = f.client.refund_partial(&id, &20_000_000);
+    assert_eq!(refund, 20_000_000);
+    assert_eq!(f.sac.balance(&f.owner), owner_before + 20_000_000);
+    assert_eq!(f.sac.balance(&f.fee_recipient), fee_before);
+
+    let c = f.client.get_commitment(&id);
+    assert_eq!(c.amount, 30_000_000);
+    assert_eq!(c.accrued_yield, initial_yield * 30_000_000 / principal);
+    assert_eq!(
+        f.client.get_yield_pool_status().reserved,
+        c.accrued_yield
+    );
+}
+
+#[test]
+fn release_after_partial_pays_prorated_yield() {
+    let env = Env::default();
+    let f = TestFixture::new(&env);
+
+    let principal = 50_000_000;
+    let id = f.create_and_fund(principal, 500);
+    let initial_yield = f.client.get_commitment(&id).accrued_yield;
+    f.client.refund_partial(&id, &20_000_000);
+    let expected_yield = initial_yield * 30_000_000 / principal;
+
+    let maturity = f.client.get_commitment(&id).maturity;
+    f.env.ledger().with_mut(|l| l.timestamp = maturity + 1);
+    let payout = f.client.release(&id, &f.owner);
+    assert_eq!(payout, 30_000_000 + expected_yield);
+
+    let c = f.client.get_commitment(&id);
+    assert_eq!(c.status, EscrowStatus::Released);
+    assert_eq!(c.amount, 30_000_000);
+    assert_eq!(c.accrued_yield, expected_yield);
+    let status = f.client.get_yield_pool_status();
+    assert_eq!(status.reserved, 0);
+    assert_eq!(status.balance, 10_000_000 - expected_yield);
+}
+
+#[test]
 fn test_legacy_commitment_below_minimum_can_fully_withdraw() {
     let env = Env::default();
     let f = TestFixture::new(&env);

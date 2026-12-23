@@ -18,5 +18,11 @@
     {"amount": "33", "bps": 500, "expected_penalty": "2", "expected_refund": "31"},
     {"amount": "1000000000000", "bps": 9999, "expected_penalty": "999900000000", "expected_refund": "100000000"},
     {"amount": "1000000000000", "bps": 10000, "expected_penalty": "1000000000000", "expected_refund": "0"}
+  ],
+  "partial_refund_vectors": [
+    {"principal": "20000000", "accrued_yield": "82191", "withdrawal": "10000000", "bps": 500, "within_grace": false, "expected_penalty": "500000", "expected_refund": "9500000", "expected_remaining": "10000000", "expected_remaining_yield": "41095"},
+    {"principal": "20000000", "accrued_yield": "82191", "withdrawal": "10000000", "bps": 500, "within_grace": true, "expected_penalty": "0", "expected_refund": "10000000", "expected_remaining": "10000000", "expected_remaining_yield": "41095"},
+    {"principal": "30000000", "accrued_yield": "123457", "withdrawal": "30000000", "bps": 300, "within_grace": false, "expected_penalty": "900000", "expected_refund": "29100000", "expected_remaining": "0", "expected_remaining_yield": "0"},
+    {"principal": "33333333", "accrued_yield": "100000", "withdrawal": "10000000", "bps": 500, "within_grace": false, "expected_penalty": "500000", "expected_refund": "9500000", "expected_remaining": "23333333", "expected_remaining_yield": "69999"}
   ]
 }
