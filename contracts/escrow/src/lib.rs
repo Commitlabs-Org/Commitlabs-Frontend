@@ -74,6 +74,12 @@ const MAX_OWNER_COMMITMENTS_PAGE_LIMIT: u32 = 100;
 const ESTIMATED_LEDGER_SECONDS: u64 = 5;
 /// Additional ledger buffer added to persistence TTL beyond commitment maturity.
 const TTL_MATURITY_BUFFER_LEDGERS: u32 = 100;
+/// Instance storage TTL threshold (ledgers) below which `bump_instance` extends it.
+const INSTANCE_TTL_THRESHOLD: u32 = 500_000;
+/// Instance storage TTL extension target (ledgers), clamped to the ledger max TTL.
+const INSTANCE_TTL_EXTEND: u32 = 6_000_000;
+/// Pending ownership transfer TTL threshold fraction of the expiry TTL target.
+const PENDING_OWNER_TTL_THRESHOLD_DIVISOR: u32 = 2;
 
 /// Storage keys for persistent contract state.
 #[contracttype]
@@ -410,6 +416,7 @@ impl EscrowContract {
         env.storage()
             .instance()
             .set(&DataKey::GracePeriodSeconds, &0u64);
+        Self::bump_instance(&env);
 
         Ok(())
     }
@@ -442,6 +449,7 @@ impl EscrowContract {
     /// - `Unauthorized` — caller is not the current admin
     pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         let admin = Self::require_admin(&env)?;
         
         // Reject proposal to current admin (no-op)
@@ -468,6 +476,7 @@ impl EscrowContract {
     /// - `Unauthorized` — caller is not the pending admin
     pub fn accept_admin(env: Env) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         
         let pending: Address = env
             .storage()
@@ -497,6 +506,7 @@ impl EscrowContract {
     /// - `Unauthorized` — caller is not the current admin
     pub fn cancel_admin_proposal(env: Env) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         let admin = Self::require_admin(&env)?;
         
         env.storage().instance().remove(&DataKey::PendingAdmin);
@@ -529,6 +539,7 @@ impl EscrowContract {
     /// - `NotInitialized` — contract not initialized
     pub fn set_fee_recipient(env: Env, new_fee_recipient: Address) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         let admin = Self::require_admin(&env)?;
         env.storage()
             .instance()
@@ -543,6 +554,7 @@ impl EscrowContract {
     /// Pause contract writes. Admin only.
     pub fn pause(env: Env) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         let admin = Self::require_admin(&env)?;
         env.storage().instance().set(&DataKey::Paused, &true);
         env.events()
@@ -553,6 +565,7 @@ impl EscrowContract {
     /// Resume contract writes after an emergency pause. Admin only.
     pub fn unpause(env: Env) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         let admin = Self::require_admin(&env)?;
         env.storage().instance().set(&DataKey::Paused, &false);
         env.events()
@@ -580,6 +593,7 @@ impl EscrowContract {
         metadata: Map<String, String>,
     ) -> Result<u64, Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
         owner.require_auth();
 
@@ -648,6 +662,7 @@ impl EscrowContract {
         duration_days: u32,
     ) -> Result<u64, Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
         owner.require_auth();
 
@@ -718,6 +733,7 @@ impl EscrowContract {
     /// Move tokens from the owner into the contract, transitioning `Created` → `Funded`.
     pub fn fund_escrow(env: Env, commitment_id: u64) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
         let mut c = Self::load(&env, commitment_id)?;
         c.owner.require_auth();
@@ -792,6 +808,7 @@ impl EscrowContract {
         caller: Address,
     ) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         let mut c = Self::load(&env, commitment_id)?;
         if c.status != EscrowStatus::Created {
             return Err(Error::InvalidState);
@@ -826,6 +843,7 @@ impl EscrowContract {
     /// - `Unauthorized` — caller is not the current admin
     pub fn deposit_yield_pool(env: Env, amount: i128) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
         let admin = Self::require_admin(&env)?;
         if amount <= 0 {
@@ -870,6 +888,7 @@ impl EscrowContract {
     /// yield already promised to funded commitments can never be drained.
     pub fn withdraw_yield_pool(env: Env, to: Address, amount: i128) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
         let admin = Self::require_admin(&env)?;
 
@@ -942,6 +961,7 @@ impl EscrowContract {
     /// Release the escrowed funds back to the owner once the commitment has matured.
     pub fn release(env: Env, commitment_id: u64, caller: Address) -> Result<i128, Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
         let payout = Self::perform_release(&env, commitment_id, &caller)?;
         let c = Self::load(&env, commitment_id)?;
@@ -968,6 +988,7 @@ impl EscrowContract {
         caller: Address,
     ) -> Result<SettlementResult, Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
         let payout = Self::perform_release(&env, commitment_id, &caller)?;
         let c = Self::load(&env, commitment_id)?;
@@ -992,6 +1013,7 @@ impl EscrowContract {
     /// Early-exit refund. Returns the principal minus the early-exit penalty.
     pub fn refund(env: Env, commitment_id: u64) -> Result<i128, Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
         let c = Self::load(&env, commitment_id)?;
         c.owner.require_auth();
@@ -1003,6 +1025,7 @@ impl EscrowContract {
     /// applying the proportional `penalty_bps` to the withdrawn portion only.
     pub fn refund_partial(env: Env, commitment_id: u64, amount: i128) -> Result<i128, Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
         let mut c = Self::load(&env, commitment_id)?;
         c.owner.require_auth();
@@ -1082,6 +1105,7 @@ impl EscrowContract {
         caller: Address,
     ) -> Result<EarlyExitResult, Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
         caller.require_auth();
         let c = Self::load(&env, commitment_id)?;
@@ -1118,6 +1142,7 @@ impl EscrowContract {
         reason: String,
     ) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
         caller.require_auth();
         if reason.len() > MAX_DISPUTE_REASON_BYTES {
@@ -1150,9 +1175,11 @@ impl EscrowContract {
         c.status = EscrowStatus::Disputed;
         Self::save(&env, &c);
 
+        let dispute_key = DataKey::Dispute(commitment_id);
         env.storage()
             .persistent()
-            .set(&DataKey::Dispute(commitment_id), &dispute_record);
+            .set(&dispute_key, &dispute_record);
+        Self::bump_persistent_entry_to_maturity(&env, &dispute_key, c.maturity);
 
         Self::publish_commitment_event(
             &env,
@@ -1177,6 +1204,7 @@ impl EscrowContract {
         release_to_owner: bool,
     ) -> Result<i128, Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         let admin = Self::require_admin(&env)?;
 
         let mut c = Self::load(&env, commitment_id)?;
@@ -1233,6 +1261,7 @@ impl EscrowContract {
     /// Upgrade the escrow contract to a new WASM implementation. Admin only.
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         let admin = Self::require_admin(&env)?;
 
         let zero_hash = BytesN::from_array(&env, &[0u8; 32]);
@@ -1251,6 +1280,7 @@ impl EscrowContract {
     /// Set the minimum compliance score threshold for auto-violation. Admin only.
     pub fn set_violation_threshold(env: Env, threshold: u32) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         let admin = Self::require_admin(&env)?;
         let clamped = threshold.min(100);
         env.storage()
@@ -1274,6 +1304,7 @@ impl EscrowContract {
     /// Add an authorised attestor to the allowlist. Admin only.
     pub fn add_attestor(env: Env, attestor: Address) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         let admin: Address = env
             .storage()
             .instance()
@@ -1295,6 +1326,7 @@ impl EscrowContract {
     /// Remove an authorised attestor from the allowlist. Admin only.
     pub fn remove_attestor(env: Env, attestor: Address) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         let admin: Address = env
             .storage()
             .instance()
@@ -1328,12 +1360,14 @@ impl EscrowContract {
         compliance_score: u32,
     ) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
         attestor.require_auth();
 
         if !Self::is_attestor(env.clone(), attestor.clone()) {
             return Err(Error::Unauthorized);
         }
+        Self::bump_persistent_ttl(&env, &DataKey::Attestor(attestor.clone()));
 
         let mut c = Self::load(&env, commitment_id)?;
         if c.status != EscrowStatus::Funded {
@@ -1371,9 +1405,11 @@ impl EscrowContract {
             timestamp: env.ledger().timestamp(),
         });
 
+        let attestations_key = DataKey::Attestations(commitment_id);
         env.storage()
             .persistent()
-            .set(&DataKey::Attestations(commitment_id), &attestations);
+            .set(&attestations_key, &attestations);
+        Self::bump_persistent_entry_to_maturity(&env, &attestations_key, c.maturity);
 
         env.events().publish(
             (Symbol::new(&env, "record_attestation"), attestor),
@@ -1408,9 +1444,11 @@ impl EscrowContract {
         new_owner: Address,
     ) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         Self::require_not_paused(&env)?;
 
         let c = Self::load(&env, commitment_id)?;
+        Self::bump_persistent_entry_to_maturity(&env, &DataKey::Commitment(c.id), c.maturity);
         c.owner.require_auth();
 
         if c.status != EscrowStatus::Funded {
@@ -1447,7 +1485,7 @@ impl EscrowContract {
         let ttl_ledgers = (ttl_seconds / ESTIMATED_LEDGER_SECONDS) as u32;
         env.storage().persistent().extend_ttl(
             &DataKey::PendingOwner(commitment_id),
-            ttl_ledgers / 2,
+            ttl_ledgers / PENDING_OWNER_TTL_THRESHOLD_DIVISOR,
             ttl_ledgers,
         );
 
@@ -1473,6 +1511,7 @@ impl EscrowContract {
     /// - `Unauthorized` — caller is not the proposed new owner
     pub fn accept_ownership(env: Env, commitment_id: u64) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
 
         let pending: PendingTransfer = env
             .storage()
@@ -1525,8 +1564,10 @@ impl EscrowContract {
     /// - `Unauthorized` — caller is not the commitment owner
     pub fn cancel_ownership_transfer(env: Env, commitment_id: u64) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
 
         let c = Self::load(&env, commitment_id)?;
+        Self::bump_persistent_entry_to_maturity(&env, &DataKey::Commitment(c.id), c.maturity);
         c.owner.require_auth();
 
         env.storage()
@@ -1661,6 +1702,7 @@ impl EscrowContract {
     /// - `InvalidGracePeriod` — grace period exceeds maximum lock duration
     pub fn set_grace_period(env: Env, grace_period_seconds: u64) -> Result<(), Error> {
         Self::require_init(&env)?;
+        Self::bump_instance(&env);
         let admin = Self::require_admin(&env)?;
         
         let max_grace = u64::from(MAX_DURATION_DAYS)
@@ -1956,6 +1998,8 @@ impl EscrowContract {
         env.storage().persistent().set(&key, &out);
         if out.len() > 0 {
             Self::refresh_owner_index_ttl(env, owner, &out);
+        } else {
+            Self::bump_persistent_ttl(env, &key);
         }
     }
 
@@ -1983,6 +2027,13 @@ impl EscrowContract {
                 latest_maturity,
             );
         }
+    }
+
+    fn bump_instance(env: &Env) {
+        let max_ttl = env.storage().max_ttl();
+        let extend_to = INSTANCE_TTL_EXTEND.min(max_ttl);
+        let threshold = INSTANCE_TTL_THRESHOLD.min(extend_to);
+        env.storage().instance().extend_ttl(threshold, extend_to);
     }
 
     fn bump_persistent_entry_to_maturity(env: &Env, key: &DataKey, maturity: u64) {
@@ -2177,3 +2228,5 @@ mod test_reads;
 mod test_dispute;
 #[cfg(test)]
 mod test_owner_reads;
+#[cfg(test)]
+mod test_ttl;
