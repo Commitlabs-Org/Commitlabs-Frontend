@@ -52,6 +52,10 @@ pub const MIN_PARTIAL_WITHDRAWAL: i128 = 10_000_000;
 /// Minimum principal that must remain in a commitment after `refund_partial` unless fully withdrawn (10_000_000 = 1 XLM at 7 decimals).
 pub const MIN_REMAINING_PRINCIPAL: i128 = 10_000_000;
 
+/// Maximum byte length of a dispute reason string.
+/// Matches `MAX_DISPUTE_REASON` in `src/lib/soroban/dispute.ts`.
+pub const MAX_DISPUTE_REASON_BYTES: u32 = 1000;
+
 /// Bound full-record owner reads so a single query does not exceed Soroban
 /// simulation/result size limits.
 const MAX_USER_COMMITMENTS_READ: u32 = 100;
@@ -261,6 +265,8 @@ pub enum Error {
     TransferExpired = 21,
     /// Partial withdrawal amount or remaining principal is below minimum threshold.
     BelowMinimum = 22,
+    /// Dispute reason exceeds `MAX_DISPUTE_REASON_BYTES`.
+    ReasonTooLong = 23,
 }
 
 /// Result of an early exit commitment.
@@ -1071,17 +1077,33 @@ impl EscrowContract {
         })
     }
 
-    /// Flag a funded commitment as disputed, freezing release/refund until an
-    /// admin resolves it.
+    /// Flag a funded commitment as disputed with `DisputeReason::Other`,
+    /// freezing release/refund until an admin resolves it. Kept for ABI
+    /// compatibility; delegates to `dispute_with_category`.
     pub fn dispute(
         env: Env,
         commitment_id: u64,
         caller: Address,
         reason: String,
     ) -> Result<(), Error> {
+        Self::dispute_with_category(env, commitment_id, caller, DisputeReason::Other, reason)
+    }
+
+    /// Flag a funded commitment as disputed with an explicit `DisputeReason`
+    /// category, freezing release/refund until an admin resolves it.
+    pub fn dispute_with_category(
+        env: Env,
+        commitment_id: u64,
+        caller: Address,
+        category: DisputeReason,
+        reason: String,
+    ) -> Result<(), Error> {
         Self::require_init(&env)?;
         Self::require_not_paused(&env)?;
         caller.require_auth();
+        if reason.len() > MAX_DISPUTE_REASON_BYTES {
+            return Err(Error::ReasonTooLong);
+        }
         let mut c = Self::load(&env, commitment_id)?;
 
         let admin: Address = env
@@ -1096,11 +1118,10 @@ impl EscrowContract {
             return Err(Error::InvalidState);
         }
 
-        let reason_category = Self::categorize_dispute_reason(&reason);
         let now = env.ledger().timestamp();
 
         let dispute_record = DisputeRecord {
-            reason_category,
+            reason_category: category,
             reason_text: reason.clone(),
             disputed_at: now,
             disputed_by: caller.clone(),
@@ -1122,7 +1143,7 @@ impl EscrowContract {
                 asset: c.asset.clone(),
                 amount: c.amount,
                 risk: c.risk,
-                reason_category,
+                reason_category: category,
                 reason_text: reason,
                 disputed_by: caller,
             },
@@ -2069,11 +2090,6 @@ impl EscrowContract {
             .expect("token not configured");
         soroban_sdk::token::Client::new(env, &token)
     }
-
-    /// Categorize a free-form dispute reason string into a `DisputeReason` enum.
-    fn categorize_dispute_reason(_reason: &String) -> DisputeReason {
-        DisputeReason::Other
-    }
 }
 
 #[cfg(test)]
@@ -2094,3 +2110,7 @@ mod test_penalty_math;
 mod test_golden_math;
 #[cfg(test)]
 mod test_reads;
+#[cfg(test)]
+mod test_reads;
+#[cfg(test)]
+mod test_dispute;
