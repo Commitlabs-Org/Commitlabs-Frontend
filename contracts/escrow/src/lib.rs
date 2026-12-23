@@ -97,9 +97,8 @@ pub enum DataKey {
     /// available for withdrawal. `YieldPool - ReservedYield` is the spendable
     /// (available) balance.
     ReservedYield,
-    /// Flag marking a commitment whose `accrued_yield` was reserved against the
-    /// pool at funding time. Commitments funded before reservation accounting
-    /// existed have no flag and are never un-reserved.
+    /// Persistent flag marking yield reserved at funding time; legacy instance
+    /// flags are also honoured and cleared for existing deployments.
     Reserved(u64),
     /// Contract pause flag used to halt write operations and for emergency halts.
     Paused,
@@ -763,7 +762,7 @@ impl EscrowContract {
         }
 
         token.transfer(&c.owner, env.current_contract_address(), &c.amount);
-        Self::reserve_yield(&env, commitment_id, c.accrued_yield)?;
+        Self::reserve_yield(&env, commitment_id, c.accrued_yield, c.maturity)?;
 
         c.status = EscrowStatus::Funded;
         Self::save(&env, &c);
@@ -1997,6 +1996,10 @@ impl EscrowContract {
             .extend_ttl(key, threshold, extend_to);
     }
 
+    fn reserved_key_ttl(env: &Env, commitment_id: u64, maturity: u64) {
+        Self::bump_persistent_entry_to_maturity(env, &DataKey::Reserved(commitment_id), maturity);
+    }
+
     fn bump_persistent_ttl(env: &Env, key: &DataKey) {
         let max_ttl = env.storage().max_ttl();
         let threshold = max_ttl.saturating_sub(TTL_MATURITY_BUFFER_LEDGERS);
@@ -2050,28 +2053,35 @@ impl EscrowContract {
     }
 
     fn is_yield_reserved(env: &Env, commitment_id: u64) -> bool {
+        let key = DataKey::Reserved(commitment_id);
         env.storage()
-            .instance()
-            .get(&DataKey::Reserved(commitment_id))
+            .persistent()
+            .get(&key)
+            .or_else(|| env.storage().instance().get(&key))
             .unwrap_or(false)
     }
 
     fn clear_yield_reserved(env: &Env, commitment_id: u64) {
-        env.storage()
-            .instance()
-            .remove(&DataKey::Reserved(commitment_id));
+        let key = DataKey::Reserved(commitment_id);
+        env.storage().persistent().remove(&key);
+        env.storage().instance().remove(&key);
     }
 
     /// Promise `amount` of yield to a commitment, marking the commitment as
     /// reserved. Overflow surfaces as `InvalidAmount` instead of panicking.
-    fn reserve_yield(env: &Env, commitment_id: u64, amount: i128) -> Result<(), Error> {
+    fn reserve_yield(
+        env: &Env,
+        commitment_id: u64,
+        amount: i128,
+        maturity: u64,
+    ) -> Result<(), Error> {
         let reserved = Self::reserved_yield(env)
             .checked_add(amount)
             .ok_or(Error::InvalidAmount)?;
         Self::set_reserved_yield(env, reserved);
-        env.storage()
-            .instance()
-            .set(&DataKey::Reserved(commitment_id), &true);
+        let key = DataKey::Reserved(commitment_id);
+        env.storage().persistent().set(&key, &true);
+        Self::reserved_key_ttl(env, commitment_id, maturity);
         Ok(())
     }
 
@@ -2157,6 +2167,8 @@ impl EscrowContract {
 mod test_funding_window;
 #[cfg(test)]
 mod test_yield_reserve;
+#[cfg(test)]
+mod test_reservation_storage;
 #[cfg(test)]
 mod test_admin_auth;
 #[cfg(test)]
