@@ -3,7 +3,6 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import CommitmentDetailPage from '../page';
-import { Keypair } from '@stellar/stellar-sdk';
 import * as readModule from '@/lib/soroban/read';
 import * as escrowModule from '@/lib/soroban/escrow';
 import { formatRelativeTime, formatAbsoluteTime } from '@/lib/soroban/read';
@@ -333,9 +332,9 @@ describe('CommitmentDetailPage Component', () => {
   });
 
   describe('Ownership Transfer Panel', () => {
-    const validOwner = Keypair.random().publicKey();
-    const validRecipient = Keypair.random().publicKey();
-    const validStranger = Keypair.random().publicKey();
+    const validOwner = 'GA3LHH5ZD57UB43PFZA33C6UY3G7XYCW5QMKONUV72IEOJH5PFTDBEAI';
+    const validRecipient = 'GDF4E744DIRRKIBRVKFA5MBTD2JO6OMWEFIEMWZRNO5NJE5L5F4KUMGS';
+    const validStranger = 'GC7IY5HD5RWFLWMABXYSLZGJ5335OMTANLL36TKVMSYWDOT7XUPE66H2';
 
     const fundedCommitment: readModule.OnChainCommitment = {
       id: '100',
@@ -510,8 +509,8 @@ describe('CommitmentDetailPage Component', () => {
   });
 
   describe('Owner actions', () => {
-    const owner = Keypair.random().publicKey();
-    const stranger = Keypair.random().publicKey();
+    const owner = 'GCXWBODCZMG4YR2JQMDQS4MGHPSDUYPIRTNZSOA2E7XWK77RIF6IERFP';
+    const stranger = 'GC7IY5HD5RWFLWMABXYSLZGJ5335OMTANLL36TKVMSYWDOT7XUPE66H2';
     const nowSeconds = Math.floor(Date.now() / 1000);
     const baseCommitment: readModule.OnChainCommitment = {
       id: '100',

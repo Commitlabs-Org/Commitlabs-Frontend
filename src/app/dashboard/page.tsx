@@ -20,11 +20,9 @@ import {
   type Commitment,
 } from '@/lib/commitments';
 import { PartialExitDialog } from '@/components/PartialExitDialog';
+import { DisputeDialog } from '@/components/DisputeDialog';
 const ConfirmDialog = dynamic(() =>
   import('@/components/ConfirmDialog').then((module) => module.ConfirmDialog),
-);
-const DisputeDialog = dynamic(() =>
-  import('@/components/DisputeDialog').then((module) => module.DisputeDialog),
 );
 import { useWallet } from '@/components/WalletProvider';
 import { useProtocolStatus } from '@/components/ProtocolStatusProvider';
@@ -927,7 +925,7 @@ export default function DashboardPage() {
       )}
 
       {exitError != null && (
-        <div className="notice" role="alert">
+        <div className="notice">
           <TxErrorNotice error={exitError} />
           <button
             className="btn btn-ghost btn-sm"
@@ -940,7 +938,7 @@ export default function DashboardPage() {
       )}
 
       {fundError != null && (
-        <div className="notice" role="alert">
+        <div className="notice">
           <TxErrorNotice error={fundError} />
           <button
             className="btn btn-ghost btn-sm"
@@ -953,7 +951,7 @@ export default function DashboardPage() {
       )}
 
       {cancelError != null && (
-        <div className="notice" role="alert">
+        <div className="notice">
           <TxErrorNotice error={cancelError} />
           <button
             className="btn btn-ghost btn-sm"
@@ -1004,7 +1002,7 @@ export default function DashboardPage() {
       )}
 
       {disputeError != null && (
-        <div className="notice" role="alert">
+        <div className="notice">
           <TxErrorNotice error={disputeError} />
           <button
             className="btn btn-ghost btn-sm"
@@ -1016,22 +1014,22 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {disputeDialog && (
-        <DisputeDialog
+      <DisputeDialog
+        open={!!disputeDialog}
+        commitment={disputeDialog}
+        onClose={actions.closeDispute}
+        onSuccess={actions.handleDisputeOpened}
+      />
+
+      {partialExitDialog && (
+        <PartialExitDialog
           open
-          commitment={disputeDialog}
-          onClose={actions.closeDispute}
-          onSuccess={actions.handleDisputeOpened}
+          commitment={partialExitDialog}
+          paused={isPaused}
+          onClose={actions.closePartialExit}
+          onSuccess={actions.handlePartialExit}
         />
       )}
-
-      <PartialExitDialog
-        open={!!partialExitDialog}
-        commitment={partialExitDialog}
-        paused={isPaused}
-        onClose={actions.closePartialExit}
-        onSuccess={actions.handlePartialExit}
-      />
 
       <div className="row between wrap mt">
         <h2>Recent activity</h2>

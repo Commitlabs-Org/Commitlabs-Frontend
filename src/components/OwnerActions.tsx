@@ -133,7 +133,7 @@ export function OwnerActions({ commitment, onUpdated, onAnnounce }: OwnerActions
       )}
 
       {actions.exitError != null && (
-        <div className="notice" role="alert">
+        <div className="notice">
           <TxErrorNotice error={actions.exitError} />
           <button
             type="button"
@@ -146,7 +146,7 @@ export function OwnerActions({ commitment, onUpdated, onAnnounce }: OwnerActions
         </div>
       )}
       {actions.settleError != null && (
-        <div className="notice" role="alert">
+        <div className="notice">
           <TxErrorNotice error={actions.settleError} />
           <button
             type="button"
@@ -159,7 +159,7 @@ export function OwnerActions({ commitment, onUpdated, onAnnounce }: OwnerActions
         </div>
       )}
       {actions.disputeError != null && (
-        <div className="notice" role="alert">
+        <div className="notice">
           <TxErrorNotice error={actions.disputeError} />
           <button
             type="button"
