@@ -49,9 +49,32 @@ describe('PartialExitDialog', () => {
     expect(within(dialog).getByText('0.05 XLM')).toBeDefined();
     expect(within(dialog).getByText('0.95 XLM')).toBeDefined();
     expect(within(dialog).getByText('2 XLM')).toBeDefined();
+    expect(within(dialog).getByText('Remaining yield')).toBeDefined();
+    expect(within(dialog).getByText('0.0115068 XLM')).toBeDefined();
     expect((within(dialog).getByRole('button', { name: 'Withdraw amount' }) as HTMLButtonElement).disabled).toBe(
       false,
     );
+  });
+
+  it('waives the penalty and keeps pro-rated yield inside the grace period', async () => {
+    const user = userEvent.setup();
+    render(
+      <PartialExitDialog
+        open
+        commitment={{ ...commitment, accrued_yield: '172602' }}
+        paused={false}
+        withinGrace
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Partial exit' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Amount to withdraw' }), '1');
+
+    expect(within(dialog).getByText('0 XLM')).toBeDefined();
+    expect(within(dialog).getAllByText('1 XLM').length).toBeGreaterThanOrEqual(1);
+    expect(within(dialog).getByText('0.0115068 XLM')).toBeDefined();
   });
 
   it('rejects below-minimum withdrawals and dust remainders', async () => {

@@ -1121,6 +1121,9 @@ function DashboardContent() {
         />
       )}
 
+        withinGrace={
+          partialExitDialog ? exitBreakdown(partialExitDialog, gracePeriodSeconds).inGracePeriod : false
+        }
       <div className="row between wrap mt">
         <h2>Recent activity</h2>
         <Link href="/activity" className="btn btn-ghost small">

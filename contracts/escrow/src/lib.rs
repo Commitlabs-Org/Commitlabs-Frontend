@@ -1017,22 +1017,35 @@ impl EscrowContract {
             return Err(Error::InvalidAmount);
         }
 
-        let remaining = c.amount.checked_sub(amount).ok_or(Error::InvalidAmount)?;
+        let original_amount = c.amount;
+        let remaining = original_amount
+            .checked_sub(amount)
+            .ok_or(Error::InvalidAmount)?;
         if remaining > 0
             && (amount < MIN_PARTIAL_WITHDRAWAL || remaining < MIN_REMAINING_PRINCIPAL)
         {
             return Err(Error::BelowMinimum);
         }
 
-        let (penalty, refund_amount) = Self::penalty_for(amount, c.penalty_bps)?;
+        let new_yield = Self::prorated_yield(c.accrued_yield, remaining, original_amount)?;
+        let released_yield = c
+            .accrued_yield
+            .checked_sub(new_yield)
+            .ok_or(Error::InvalidAmount)?;
+
+        let (penalty, refund_amount) = if Self::is_within_grace_period(&env, &c) {
+            (0, amount)
+        } else {
+            Self::penalty_for(amount, c.penalty_bps)?
+        };
+
         c.amount = remaining;
+        c.accrued_yield = new_yield;
+        Self::release_partial_reservation(&env, commitment_id, released_yield)?;
         if remaining == 0 {
             Self::clear_pending_ownership(&env, commitment_id);
+            Self::clear_yield_reserved(&env, commitment_id);
             c.status = EscrowStatus::Refunded;
-            // The reservation covers the whole original principal; a partial
-            // refund keeps it in place and it is released only on full exit, so
-            // the pool stays solvent (over-reserved, never under-reserved).
-            Self::release_reservation(&env, commitment_id, c.accrued_yield)?;
         }
 
         Self::save(&env, &c);
@@ -1051,7 +1064,13 @@ impl EscrowContract {
 
         env.events().publish(
             (Symbol::new(&env, "refund_partial"), c.owner.clone()),
-            (commitment_id, refund_amount, penalty, remaining),
+            (
+                commitment_id,
+                refund_amount,
+                penalty,
+                remaining,
+                c.accrued_yield,
+            ),
         );
         Ok(refund_amount)
     }
@@ -1790,6 +1809,23 @@ impl EscrowContract {
         Ok((penalty, refund))
     }
 
+    /// Pro-rate promised yield to the remaining principal, rounding down.
+    fn prorated_yield(
+        yield_: i128,
+        remaining: i128,
+        original_amount: i128,
+    ) -> Result<i128, Error> {
+        if original_amount <= 0 || remaining < 0 || remaining > original_amount || yield_ < 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let product = yield_
+            .checked_mul(remaining)
+            .ok_or(Error::InvalidAmount)?;
+        product
+            .checked_div(original_amount)
+            .ok_or(Error::InvalidAmount)
+    }
+
     fn get_default_penalty_internal(env: &Env, risk: RiskProfile) -> Result<u32, Error> {
         env.storage()
             .instance()
@@ -2062,6 +2098,31 @@ impl EscrowContract {
         Self::set_reserved_yield(env, reserved - amount);
         Self::set_yield_pool_balance(env, pool - amount);
         Self::clear_yield_reserved(env, commitment_id);
+        Ok(())
+    }
+
+    /// Release part of a commitment's reservation after a partial refund while
+    /// keeping the remaining yield reserved. No-op for commitments that were
+    /// never reserved (funded before reservation accounting existed).
+    fn release_partial_reservation(
+        env: &Env,
+        commitment_id: u64,
+        amount: i128,
+    ) -> Result<(), Error> {
+        if amount < 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if !Self::is_yield_reserved(env, commitment_id) {
+            return Ok(());
+        }
+        let reserved = Self::reserved_yield(env);
+        let next = reserved
+            .checked_sub(amount)
+            .ok_or(Error::ReservedYieldInvariant)?;
+        if next < 0 {
+            return Err(Error::ReservedYieldInvariant);
+        }
+        Self::set_reserved_yield(env, next);
         Ok(())
     }
 
