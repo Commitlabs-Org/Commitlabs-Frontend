@@ -375,6 +375,8 @@ impl EscrowContract {
             return Err(Error::PenaltyTooHigh);
         }
 
+        Self::reject_self(&env, &fee_recipient)?;
+
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Token, &token);
         env.storage()
@@ -514,9 +516,12 @@ impl EscrowContract {
     ///
     /// # Errors
     /// - `NotInitialized` — contract not initialized
+    /// - `Unauthorized` — caller is not the current admin, or `new_fee_recipient`
+    ///   is the contract's own address
     pub fn set_fee_recipient(env: Env, new_fee_recipient: Address) -> Result<(), Error> {
         Self::require_init(&env)?;
         let admin = Self::require_admin(&env)?;
+        Self::reject_self(&env, &new_fee_recipient)?;
         env.storage()
             .instance()
             .set(&DataKey::FeeRecipient, &new_fee_recipient);
@@ -855,10 +860,16 @@ impl EscrowContract {
     ///
     /// Only the available portion (`balance - reserved`) may be withdrawn, so
     /// yield already promised to funded commitments can never be drained.
+    ///
+    /// # Errors
+    /// - `NotInitialized` — contract not initialized
+    /// - `Unauthorized` — caller is not the current admin, or `to` is the
+    ///   contract's own address
     pub fn withdraw_yield_pool(env: Env, to: Address, amount: i128) -> Result<(), Error> {
         Self::require_init(&env)?;
         Self::require_not_paused(&env)?;
         let admin = Self::require_admin(&env)?;
+        Self::reject_self(&env, &to)?;
 
         if amount <= 0 {
             return Err(Error::InvalidAmount);
@@ -1690,6 +1701,13 @@ impl EscrowContract {
     fn require_init(env: &Env) -> Result<(), Error> {
         if !env.storage().instance().has(&DataKey::Admin) {
             return Err(Error::NotInitialized);
+        }
+        Ok(())
+    }
+
+    fn reject_self(env: &Env, addr: &Address) -> Result<(), Error> {
+        if addr == &env.current_contract_address() {
+            return Err(Error::Unauthorized);
         }
         Ok(())
     }
