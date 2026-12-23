@@ -56,6 +56,13 @@ pub const MIN_REMAINING_PRINCIPAL: i128 = 10_000_000;
 /// simulation/result size limits.
 const MAX_USER_COMMITMENTS_READ: u32 = 100;
 
+/// Maximum number of full `Commitment` records returned by a single paginated
+/// `get_user_commitments_page` read. Capped at 25 because each `Commitment`
+/// includes two `Address`es, `i128`/`u64` fields, enums, and a metadata `Map`;
+/// 25 records stay comfortably within Soroban's simulation return-size and
+/// instruction/read-entry budgets while cutting dashboard RPC calls by 25x.
+pub const MAX_USER_COMMITMENTS_PAGE_LIMIT: u32 = 25;
+
 /// Maximum number of owner commitment ids returned by a single paginated read.
 const MAX_OWNER_COMMITMENTS_PAGE_LIMIT: u32 = 100;
 
@@ -1531,6 +1538,43 @@ impl EscrowContract {
         commitments
     }
 
+    /// Return a paginated slice of full commitment records owned by `owner`.
+    ///
+    /// `limit` is capped at `MAX_USER_COMMITMENTS_PAGE_LIMIT` (25) to stay
+    /// within Soroban simulation return-size and read-entry limits. Any indexed
+    /// commitment id whose persistent record is missing is skipped instead of
+    /// panicking.
+    pub fn get_user_commitments_page(
+        env: Env,
+        owner: Address,
+        start: u32,
+        limit: u32,
+    ) -> Vec<Commitment> {
+        let ids = Self::owner_commitment_ids(&env, owner);
+        let capped_limit = limit.min(MAX_USER_COMMITMENTS_PAGE_LIMIT);
+        let mut commitments = Vec::new(&env);
+
+        if capped_limit == 0 || start >= ids.len() {
+            return commitments;
+        }
+
+        let end = start.saturating_add(capped_limit).min(ids.len());
+        let mut index = start;
+        while index < end {
+            let commitment_id = ids.get(index).unwrap();
+            if let Some(commitment) = env
+                .storage()
+                .persistent()
+                .get(&DataKey::Commitment(commitment_id))
+            {
+                commitments.push_back(commitment);
+            }
+            index += 1;
+        }
+
+        commitments
+    }
+
     /// Return the first bounded page of commitment ids owned by an address.
     pub fn get_user_commitment_ids(env: Env, owner: Address) -> Vec<u64> {
         Self::owner_commitment_ids_page(&env, owner, 0, MAX_OWNER_COMMITMENTS_PAGE_LIMIT)
@@ -2048,3 +2092,5 @@ mod test_attestation;
 mod test_penalty_math;
 #[cfg(test)]
 mod test_golden_math;
+#[cfg(test)]
+mod test_reads;
