@@ -10,9 +10,6 @@ import * as statusHook from '@/components/ProtocolStatusProvider';
 import * as protocolStatusModule from '@/lib/soroban/protocol-status';
 import * as walletModule from '@/lib/wallet';
 import { submitPrepared } from '@/lib/soroban/tx';
-
-import { Keypair } from '@stellar/stellar-sdk';
-
 vi.mock('@/lib/soroban/tx', () => ({
   invokeContract: vi.fn(),
   prepareInvocation: vi.fn(),
@@ -20,10 +17,12 @@ vi.mock('@/lib/soroban/tx', () => ({
   submitPrepared: vi.fn(),
 }));
 
-const ADMIN_ADDRESS = Keypair.random().publicKey();
-const NON_ADMIN_ADDRESS = Keypair.random().publicKey();
-const PENDING_ADMIN_ADDRESS = Keypair.random().publicKey();
-const VALID_FEE_RECIPIENT = Keypair.random().publicKey();
+// Use pre-generated valid Stellar addresses to avoid crypto/jsdom cross-realm
+// instanceof issues when calling Keypair.random() in jsdom workers.
+let ADMIN_ADDRESS = 'GB6MK26KH3XXGGVX2QJ4TORG7SWNOOVKEIRZJSWV7YMOBK5UHCZY6WDW';
+let NON_ADMIN_ADDRESS = 'GA3V5KN7S3M3WA5MIE5RRDPDWYNY24I7JGAWRXZTWTJ2F3XYWYQPXFEC';
+let PENDING_ADMIN_ADDRESS = 'GDX2DHKFQ6BZG3SLTH3IJRDW6ZXFU3IUPP7KPUOMUKKU3EJJR5SNUJET';
+let VALID_FEE_RECIPIENT = 'GC5CPOZ6HL3XA4YZF2MQKM2CFOTETA4WZOVQS44S75OB3FOCR7RRAOYL';
 
 const mockRefreshProtocolStatus = vi.fn().mockResolvedValue(undefined);
 const mockGetYieldPoolStatus = vi.fn();
@@ -60,6 +59,9 @@ beforeEach(() => {
   vi.spyOn(adminModule, 'setFeeRecipient').mockResolvedValue({ transactionHash: 'hash_fee' });
   vi.spyOn(adminModule, 'proposeAdmin').mockResolvedValue({ transactionHash: 'hash_propose' });
   vi.spyOn(adminModule, 'cancelAdminProposal').mockResolvedValue({ transactionHash: 'hash_cancel' });
+  vi.spyOn(adminModule, 'addAttestor').mockResolvedValue({ transactionHash: 'hash_add_attestor' });
+  vi.spyOn(adminModule, 'removeAttestor').mockResolvedValue({ transactionHash: 'hash_remove_attestor' });
+  vi.spyOn(adminModule, 'isAttestor').mockResolvedValue(false);
   vi.spyOn(adminModule, 'depositYieldPool').mockResolvedValue(
     fakePrepared('deposit_yield_pool', 25_000_000n) as any,
   );
@@ -490,5 +492,128 @@ describe('Admin Page Gate and Controls', () => {
       expect(submitPrepared).toHaveBeenCalledWith(expect.objectContaining({ method: 'withdraw_yield_pool' })),
     );
     await waitFor(() => expect(mockRefreshProtocolStatus).toHaveBeenCalled());
+  });
+});
+
+describe('Attestors card', () => {
+  it('admin sees the Attestors card with Add and Check controls', async () => {
+    connectAsAdmin();
+    render(<AdminPage />);
+
+    await screen.findByRole('button', { name: 'Add Attestor' });
+    expect(screen.getByLabelText('Add Attestor Address')).toBeDefined();
+    expect(screen.getByLabelText('Check Address')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Check' })).toBeDefined();
+  });
+
+  it('non-admin does not see the Attestors card', async () => {
+    vi.spyOn(walletHook, 'useWallet').mockReturnValue({
+      status: 'connected',
+      address: NON_ADMIN_ADDRESS,
+      message: null,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    });
+
+    render(<AdminPage />);
+    await screen.findByText('Protocol Administration');
+
+    expect(screen.queryByRole('button', { name: 'Add Attestor' })).toBeNull();
+    expect(screen.queryByLabelText('Add Attestor Address')).toBeNull();
+  });
+
+  it('invalid attestor address rejected before opening confirm dialog', async () => {
+    connectAsAdmin();
+    render(<AdminPage />);
+
+    const input = await screen.findByLabelText('Add Attestor Address');
+    fireEvent.change(input, { target: { value: 'not-an-address' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attestor' }));
+
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('dialog', { name: 'Add Attestor?' })).toBeNull();
+    expect(adminModule.addAttestor).not.toHaveBeenCalled();
+  });
+
+  it('valid attestor address opens confirm dialog and calls addAttestor', async () => {
+    connectAsAdmin();
+    render(<AdminPage />);
+
+    const input = await screen.findByLabelText('Add Attestor Address');
+    fireEvent.change(input, { target: { value: VALID_FEE_RECIPIENT } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attestor' }));
+
+    await screen.findByRole('dialog', { name: 'Add Attestor?' });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() =>
+      expect(adminModule.addAttestor).toHaveBeenCalledWith({
+        attestor: VALID_FEE_RECIPIENT,
+        caller: ADMIN_ADDRESS,
+      }),
+    );
+  });
+
+  it('shows the added attestor in the session list and allows removal', async () => {
+    connectAsAdmin();
+    render(<AdminPage />);
+
+    // Add an attestor
+    const input = await screen.findByLabelText('Add Attestor Address');
+    fireEvent.change(input, { target: { value: VALID_FEE_RECIPIENT } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attestor' }));
+    await screen.findByRole('dialog', { name: 'Add Attestor?' });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    // The session list now contains the address
+    await screen.findByText(VALID_FEE_RECIPIENT);
+
+    // Click Remove
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await screen.findByRole('dialog', { name: 'Remove Attestor?' });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() =>
+      expect(adminModule.removeAttestor).toHaveBeenCalledWith({
+        attestor: VALID_FEE_RECIPIENT,
+        caller: ADMIN_ADDRESS,
+      }),
+    );
+  });
+
+  it('check attestor shows positive result for an allowlisted address', async () => {
+    vi.spyOn(adminModule, 'isAttestor').mockResolvedValue(true);
+    connectAsAdmin();
+    render(<AdminPage />);
+
+    const checkInput = await screen.findByLabelText('Check Address');
+    fireEvent.change(checkInput, { target: { value: VALID_FEE_RECIPIENT } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+
+    await screen.findByText(/This address is an attestor/i);
+  });
+
+  it('check attestor shows negative result for a non-attestor address', async () => {
+    vi.spyOn(adminModule, 'isAttestor').mockResolvedValue(false);
+    connectAsAdmin();
+    render(<AdminPage />);
+
+    const checkInput = await screen.findByLabelText('Check Address');
+    fireEvent.change(checkInput, { target: { value: VALID_FEE_RECIPIENT } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+
+    await screen.findByText(/This address is not an attestor/i);
+  });
+
+  it('check attestor rejects invalid address before calling isAttestor', async () => {
+    connectAsAdmin();
+    render(<AdminPage />);
+
+    const checkInput = await screen.findByLabelText('Check Address');
+    fireEvent.change(checkInput, { target: { value: 'bad' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+
+    await screen.findByRole('alert');
+    expect(adminModule.isAttestor).not.toHaveBeenCalled();
   });
 });

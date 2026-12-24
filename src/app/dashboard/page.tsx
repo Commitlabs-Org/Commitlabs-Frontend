@@ -243,6 +243,9 @@ function DashboardContent() {
     async (refresh = false) => {
       if (!address || status !== 'connected') return;
       const request = ++syncRequest.current;
+      // Capture the address at the time this sync started; discard results for
+      // any prior address if the wallet switches accounts mid-flight.
+      const startedForAddress = address;
       const local = loadCommitments().items;
       if (!refresh) {
         setList(local);
@@ -253,11 +256,14 @@ function DashboardContent() {
       try {
         const { mergeCommitments, syncOwnerCommitments } = await import('@/lib/soroban/sync');
         const result = await syncOwnerCommitments(address, { refresh });
+        // Discard if a newer sync request has started OR the address changed.
         if (request !== syncRequest.current) return;
+        if (startedForAddress !== address) return;
         setList(mergeCommitments(local, result.commitments));
         setLastSyncedAt(result.syncedAt);
       } catch (err) {
         if (request !== syncRequest.current) return;
+        if (startedForAddress !== address) return;
         setList(local);
         const detail = err instanceof Error ? ` ${err.message}` : '';
         setSyncError(`Couldn't sync on-chain commitments.${detail} Showing saved commitments.`);
@@ -273,6 +279,9 @@ function DashboardContent() {
       void syncChain();
     } else {
       syncRequest.current += 1;
+      // Clear the list immediately so a reconnect with a different address
+      // never briefly shows the previous owner's commitments.
+      setList(null);
       setSyncing(false);
       setSyncError(null);
       setLastSyncedAt(null);

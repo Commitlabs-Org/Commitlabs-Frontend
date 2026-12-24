@@ -3,9 +3,18 @@ import { getAddress, getNetwork, requestAccess, signTransaction } from '@stellar
 import {
   connectFreighter,
   fetchXlmBalance,
+  fetchSpendableXlm,
+  spendableNative,
   getWalletAddress,
   getWalletNetworkPassphrase,
   signWithWallet,
+  rememberWallet,
+  forgetWallet,
+  isWalletRemembered,
+  getWalletAddressSilent,
+  BASE_RESERVE_FALLBACK_STROOPS,
+  FEE_BUFFER_STROOPS,
+  type HorizonAccount,
 } from './wallet';
 import { TxError } from './soroban/errors';
 
@@ -417,5 +426,68 @@ describe('wallet.ts - Freighter adapter', () => {
       address: null,
       message: 'Wallet access was not granted.',
     });
+  });
+});
+
+describe('wallet.ts - persistence helpers', () => {
+  const storageKey = 'commitlabs_wallet_remembered';
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('rememberWallet writes the flag to localStorage', () => {
+    rememberWallet();
+    expect(localStorage.getItem(storageKey)).toBe('1');
+  });
+
+  it('forgetWallet removes the flag from localStorage', () => {
+    localStorage.setItem(storageKey, '1');
+    forgetWallet();
+    expect(localStorage.getItem(storageKey)).toBeNull();
+  });
+
+  it('isWalletRemembered returns true when flag is present', () => {
+    localStorage.setItem(storageKey, '1');
+    expect(isWalletRemembered()).toBe(true);
+  });
+
+  it('isWalletRemembered returns false when flag is absent', () => {
+    expect(isWalletRemembered()).toBe(false);
+  });
+
+  it('isWalletRemembered returns false after forgetWallet', () => {
+    rememberWallet();
+    forgetWallet();
+    expect(isWalletRemembered()).toBe(false);
+  });
+});
+
+describe('wallet.ts - getWalletAddressSilent', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns the address when Freighter is authorised', async () => {
+    vi.mocked(getAddress).mockResolvedValue({ address: 'GADDR_SILENT' });
+    await expect(getWalletAddressSilent()).resolves.toBe('GADDR_SILENT');
+  });
+
+  it('returns null when Freighter returns an error', async () => {
+    vi.mocked(getAddress).mockResolvedValue({
+      address: '',
+      error: { code: 4001, message: 'Not authorised' },
+    });
+    await expect(getWalletAddressSilent()).resolves.toBeNull();
+  });
+
+  it('returns null when Freighter is unavailable (import throws)', async () => {
+    vi.mocked(getAddress).mockRejectedValue(new Error('Extension not found'));
+    await expect(getWalletAddressSilent()).resolves.toBeNull();
+  });
+
+  it('returns null when address is empty string', async () => {
+    vi.mocked(getAddress).mockResolvedValue({ address: '' });
+    await expect(getWalletAddressSilent()).resolves.toBeNull();
   });
 });

@@ -342,6 +342,101 @@ export async function cancelAdminProposal(caller: string): Promise<InvokeResult>
   });
 }
 
+// ── Attestor operations ─────────────────────────────────────────────────────
+
+/**
+ * Adds an attestor address to the allowlist.
+ * Only callable by the contract admin.
+ */
+export async function addAttestor(params: {
+  attestor: string;
+  caller: string;
+}): Promise<InvokeResult> {
+  const valid = validateAddress(params.attestor, 'Attestor');
+  if (!valid.valid || !valid.value) {
+    throw new Error(valid.error ?? 'Invalid attestor address.');
+  }
+  return invokeContract({
+    method: 'add_attestor',
+    args: [new Address(valid.value).toScVal()],
+    source: params.caller,
+    signer: params.caller,
+  });
+}
+
+/**
+ * Removes an attestor address from the allowlist.
+ * Only callable by the contract admin.
+ */
+export async function removeAttestor(params: {
+  attestor: string;
+  caller: string;
+}): Promise<InvokeResult> {
+  const valid = validateAddress(params.attestor, 'Attestor');
+  if (!valid.valid || !valid.value) {
+    throw new Error(valid.error ?? 'Invalid attestor address.');
+  }
+  return invokeContract({
+    method: 'remove_attestor',
+    args: [new Address(valid.value).toScVal()],
+    source: params.caller,
+    signer: params.caller,
+  });
+}
+
+/**
+ * Returns whether the given address is an allowed attestor.
+ */
+export async function isAttestor(address: string): Promise<boolean> {
+  const valid = validateAddress(address, 'Address');
+  if (!valid.valid || !valid.value) return false;
+  const res = await simulateRead({
+    method: 'is_attestor',
+    args: [new Address(valid.value).toScVal()],
+  });
+  if (res.error || res.result === undefined || res.result === null) return false;
+  try {
+    return decodeBool(res.result);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Records a compliance attestation score (0..=100) for a commitment.
+ * Only callable by an allowlisted attestor.
+ */
+export async function recordAttestation(params: {
+  commitmentId: string | bigint;
+  score: number | string;
+  caller: string;
+}): Promise<InvokeResult> {
+  const scoreStr = String(params.score ?? '').trim();
+  if (!/^\d+$/.test(scoreStr)) {
+    throw new Error('Score must be a non-negative integer between 0 and 100.');
+  }
+  const scoreNum = Number(scoreStr);
+  if (!Number.isInteger(scoreNum) || scoreNum < 0 || scoreNum > 100) {
+    throw new Error('Score must be between 0 and 100.');
+  }
+  let commitmentId: bigint;
+  try {
+    commitmentId = BigInt(params.commitmentId);
+  } catch {
+    throw new Error('Invalid commitment ID.');
+  }
+  return invokeContract({
+    method: 'record_attestation',
+    args: [
+      nativeToScVal(commitmentId, { type: 'u64' }),
+      new Address(params.caller).toScVal(),
+      nativeToScVal(scoreNum, { type: 'u32' }),
+    ],
+    source: params.caller,
+    signer: params.caller,
+  });
+}
+
 function parsePoolAmount(amount: bigint | string): bigint {
   if (typeof amount === 'bigint') {
     if (amount <= 0n || amount > MAX_AMOUNT) throw new Error('Invalid amount.');

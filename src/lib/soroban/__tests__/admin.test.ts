@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { Keypair, Address, nativeToScVal, xdr } from '@stellar/stellar-sdk';
+import { Address, nativeToScVal, xdr } from '@stellar/stellar-sdk';
 import {
   validateGracePeriod,
   validateViolationThreshold,
@@ -23,6 +23,10 @@ import {
   cancelAdminProposal,
   depositYieldPool,
   withdrawYieldPool,
+  addAttestor,
+  removeAttestor,
+  isAttestor,
+  recordAttestation,
   MAX_LOCK_DURATION_SECONDS,
 } from '../admin';
 import { invokeContract, prepareInvocation, simulateRead } from '../tx';
@@ -33,8 +37,10 @@ vi.mock('../tx', () => ({
   simulateRead: vi.fn(),
 }));
 
-const validAdmin = Keypair.random().publicKey();
-const validNewAdmin = Keypair.random().publicKey();
+// Use pre-generated valid Stellar addresses to avoid crypto/jsdom cross-realm
+// instanceof issues when calling Keypair.random() in jsdom workers.
+const validAdmin = 'GB6MK26KH3XXGGVX2QJ4TORG7SWNOOVKEIRZJSWV7YMOBK5UHCZY6WDW';
+const validNewAdmin = 'GA3V5KN7S3M3WA5MIE5RRDPDWYNY24I7JGAWRXZTWTJ2F3XYWYQPXFEC';
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -382,5 +388,129 @@ describe('yield pool wrappers', () => {
       withdrawYieldPool({ to: 'bad-address', amount: '1', caller: validAdmin }),
     ).rejects.toThrow(/invalid recipient/i);
     expect(prepareInvocation).not.toHaveBeenCalled();
+  });
+});
+
+describe('attestor wrappers', () => {
+  it('addAttestor rejects an invalid address without invoking the contract', async () => {
+    await expect(
+      addAttestor({ attestor: 'bad-address', caller: validAdmin }),
+    ).rejects.toThrow(/invalid/i);
+    expect(invokeContract).not.toHaveBeenCalled();
+  });
+
+  it('addAttestor validates and invokes add_attestor', async () => {
+    vi.mocked(invokeContract).mockResolvedValue({ transactionHash: 'tx_add_attestor' });
+
+    const res = await addAttestor({ attestor: validNewAdmin, caller: validAdmin });
+    expect(res.transactionHash).toBe('tx_add_attestor');
+    expect(invokeContract).toHaveBeenCalledWith({
+      method: 'add_attestor',
+      args: [expect.any(Object)],
+      source: validAdmin,
+      signer: validAdmin,
+    });
+    // Verify the encoded arg is an Address ScVal for validNewAdmin
+    const call = vi.mocked(invokeContract).mock.calls[0][0];
+    expect(call.args[0].toXDR('base64')).toBe(
+      new Address(validNewAdmin).toScVal().toXDR('base64'),
+    );
+  });
+
+  it('removeAttestor rejects an invalid address without invoking the contract', async () => {
+    await expect(
+      removeAttestor({ attestor: 'not-an-address', caller: validAdmin }),
+    ).rejects.toThrow(/invalid/i);
+    expect(invokeContract).not.toHaveBeenCalled();
+  });
+
+  it('removeAttestor validates and invokes remove_attestor', async () => {
+    vi.mocked(invokeContract).mockResolvedValue({ transactionHash: 'tx_remove_attestor' });
+
+    const res = await removeAttestor({ attestor: validNewAdmin, caller: validAdmin });
+    expect(res.transactionHash).toBe('tx_remove_attestor');
+    expect(invokeContract).toHaveBeenCalledWith({
+      method: 'remove_attestor',
+      args: [expect.any(Object)],
+      source: validAdmin,
+      signer: validAdmin,
+    });
+  });
+
+  it('isAttestor returns true when simulateRead returns a truthy bool', async () => {
+    vi.mocked(simulateRead).mockResolvedValue({ result: nativeToScVal(true) } as any);
+
+    const result = await isAttestor(validNewAdmin);
+    expect(result).toBe(true);
+    expect(simulateRead).toHaveBeenCalledWith({
+      method: 'is_attestor',
+      args: [expect.any(Object)],
+    });
+  });
+
+  it('isAttestor returns false when simulateRead returns a falsy bool', async () => {
+    vi.mocked(simulateRead).mockResolvedValue({ result: nativeToScVal(false) } as any);
+
+    expect(await isAttestor(validNewAdmin)).toBe(false);
+  });
+
+  it('isAttestor returns false for an invalid address without calling simulateRead', async () => {
+    expect(await isAttestor('not-valid')).toBe(false);
+    expect(simulateRead).not.toHaveBeenCalled();
+  });
+
+  it('isAttestor returns false when simulateRead errors', async () => {
+    vi.mocked(simulateRead).mockResolvedValue({ error: 'RPC unreachable' });
+
+    expect(await isAttestor(validNewAdmin)).toBe(false);
+  });
+
+  it('recordAttestation rejects score 101 without invoking the contract', async () => {
+    await expect(
+      recordAttestation({ commitmentId: '1', score: 101, caller: validAdmin }),
+    ).rejects.toThrow(/between 0 and 100/i);
+    expect(invokeContract).not.toHaveBeenCalled();
+  });
+
+  it('recordAttestation rejects a non-integer score', async () => {
+    await expect(
+      recordAttestation({ commitmentId: '1', score: '50.5', caller: validAdmin }),
+    ).rejects.toThrow(/integer/i);
+    expect(invokeContract).not.toHaveBeenCalled();
+  });
+
+  it('recordAttestation rejects score 100 as valid boundary', async () => {
+    vi.mocked(invokeContract).mockResolvedValue({ transactionHash: 'tx_attest_100' });
+
+    const res = await recordAttestation({ commitmentId: '1', score: 100, caller: validAdmin });
+    expect(res.transactionHash).toBe('tx_attest_100');
+  });
+
+  it('recordAttestation rejects score 0 as valid boundary', async () => {
+    vi.mocked(invokeContract).mockResolvedValue({ transactionHash: 'tx_attest_0' });
+
+    const res = await recordAttestation({ commitmentId: '1', score: 0, caller: validAdmin });
+    expect(res.transactionHash).toBe('tx_attest_0');
+  });
+
+  it('recordAttestation invokes record_attestation with encoded u64 id, Address caller, u32 score', async () => {
+    vi.mocked(invokeContract).mockResolvedValue({ transactionHash: 'tx_attest' });
+
+    await recordAttestation({ commitmentId: '42', score: 85, caller: validAdmin });
+
+    const call = vi.mocked(invokeContract).mock.calls[0][0];
+    expect(call.method).toBe('record_attestation');
+    expect(call.source).toBe(validAdmin);
+    expect(call.signer).toBe(validAdmin);
+    expect(call.args).toHaveLength(3);
+    expect(call.args[0].toXDR('base64')).toBe(
+      nativeToScVal(42n, { type: 'u64' }).toXDR('base64'),
+    );
+    expect(call.args[1].toXDR('base64')).toBe(
+      new Address(validAdmin).toScVal().toXDR('base64'),
+    );
+    expect(call.args[2].toXDR('base64')).toBe(
+      nativeToScVal(85, { type: 'u32' }).toXDR('base64'),
+    );
   });
 });
