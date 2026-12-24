@@ -196,6 +196,7 @@ describe('dashboard dispute state', () => {
         durationDays: 30,
         createdAt: now - 25 * DAY,
         status: 'active',
+        demo: false,
         accrued_yield: '200000000',
       } as Commitment,
     ];
@@ -224,7 +225,7 @@ describe('dashboard dispute state', () => {
     render(<DashboardPage />);
     await screen.findByText('CMT-ACTIVE');
     await user.click(screen.getByRole('button', { name: 'Report a problem' }));
-    const dialog = screen.getByRole('dialog', { name: 'Report a problem' });
+    const dialog = await screen.findByRole('dialog', { name: 'Report a problem' });
     await user.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'payout mismatch');
     await user.click(within(dialog).getByRole('button', { name: 'Report problem' }));
     await waitFor(() => expect(openDispute).toHaveBeenCalled());
@@ -462,7 +463,7 @@ describe('dashboard on-chain early exit', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Exit early' }));
 
     await waitFor(() => expect(earlyExitCommitment).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getByRole('alert')).toBeDefined());
+    await screen.findByText('User declined signature.');
 
     const card = screen.getByText('#42').closest('.commit')!;
     expect(card.textContent).toContain('active');
