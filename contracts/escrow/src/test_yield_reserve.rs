@@ -480,6 +480,7 @@ fn commitment_funded_before_reservation_accounting_can_still_release() {
         let storage = env.storage().instance();
         storage.set(&DataKey::ReservedYield, &0i128);
         storage.remove(&id_key);
+        env.storage().persistent().remove(&id_key);
     });
     assert_status(&ctx, POOL_DEPOSIT, 0);
 
