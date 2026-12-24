@@ -2472,8 +2472,6 @@ mod test_golden_math;
 #[cfg(test)]
 mod test_reads;
 #[cfg(test)]
-mod test_reads;
-#[cfg(test)]
 mod test_dispute;
 #[cfg(test)]
 mod test_owner_reads;

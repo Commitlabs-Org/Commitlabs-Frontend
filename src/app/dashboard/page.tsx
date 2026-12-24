@@ -1202,14 +1202,12 @@ function DashboardContent() {
           open
           commitment={partialExitDialog}
           paused={isPaused}
+          withinGrace={actions.exitBreakdown(partialExitDialog).inGracePeriod}
           onClose={actions.closePartialExit}
           onSuccess={actions.handlePartialExit}
         />
       )}
 
-        withinGrace={
-          partialExitDialog ? exitBreakdown(partialExitDialog, gracePeriodSeconds).inGracePeriod : false
-        }
       {status === 'connected' && Boolean(address) && !isDemoMode && (
         <section id="incoming-transfers" className="mt" aria-label="Incoming transfers">
           <div className="row between wrap">
