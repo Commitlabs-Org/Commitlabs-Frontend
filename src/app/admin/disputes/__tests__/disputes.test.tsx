@@ -9,7 +9,7 @@ import * as readModule from '@/lib/soroban/read';
 import * as escrowModule from '@/lib/soroban/escrow';
 import * as walletHook from '@/components/WalletProvider';
 import { explorerTx } from '@/lib/config';
-import fixture from '@/lib/soroban/__fixtures__/dispute-queue.json';
+import fixture from '../__fixtures__/dispute-queue.json';
 
 const ADMIN_ADDRESS = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
 const NON_ADMIN_ADDRESS = 'GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBX7A';

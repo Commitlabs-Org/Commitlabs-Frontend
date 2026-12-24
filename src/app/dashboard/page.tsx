@@ -54,6 +54,7 @@ import { InlineError } from '@/components/InlineError';
 import { Skeleton } from '@/components/Skeleton';
 import { TxErrorNotice } from '@/components/TxErrorNotice';
 import { useT } from '@/lib/i18n/useT';
+import { TX_SETTLED_EVENT } from '@/lib/soroban/tracker';
 import DashboardLoading from './loading';
 
 interface Notice {
@@ -102,7 +103,7 @@ function DashboardContent() {
   const [searchInput, setSearchInput] = useState(q);
   const pushedQRef = useRef(q);
   const t = useT();
-  const { config: networkConfig } = useNetwork();
+  const { network, config: networkConfig } = useNetwork();
   const { status, address } = useWallet();
   const protocolStatus = useProtocolStatus();
   const isPaused = protocolStatus.status === 'ok' && protocolStatus.paused;
@@ -273,6 +274,15 @@ function DashboardContent() {
     },
     [address, status],
   );
+
+  useEffect(() => {
+    const handleTransactionSettled = (event: Event) => {
+      const detail = (event as CustomEvent<{ network?: string }>).detail;
+      if (detail?.network === network) void syncChain(true);
+    };
+    window.addEventListener(TX_SETTLED_EVENT, handleTransactionSettled);
+    return () => window.removeEventListener(TX_SETTLED_EVENT, handleTransactionSettled);
+  }, [network, syncChain]);
 
   useEffect(() => {
     if (address && status === 'connected') {

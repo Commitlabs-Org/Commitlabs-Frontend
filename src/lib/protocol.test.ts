@@ -20,8 +20,11 @@ describe('protocol.ts - getProtocolParams', () => {
   it('returns simulated penalties and grace period from Soroban contract', async () => {
     const mockSimulate = vi.fn().mockImplementation(async (tx) => {
       const op = tx.operations[0];
-      const fnName = op.func.invokeContract.functionName.toString();
-      const args = op.func.invokeContract.args;
+      // The SDK exposes lazy XDR accessors: arms and struct attributes are
+      // functions that must be invoked.
+      const invokeArgs = op.func.invokeContract();
+      const fnName = invokeArgs.functionName().toString();
+      const args = invokeArgs.args();
 
       if (fnName === 'get_default_penalty') {
         const riskArg = args[0] ? scValToNative(args[0]) : null;

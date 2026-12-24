@@ -3,6 +3,7 @@ import { getDeploymentTokenId } from '@/lib/deployments';
 import { signWithWallet } from '@/lib/wallet';
 import { CONTRACT_ERRORS, EscrowErrorCode, TxError, toTxError } from '@/lib/soroban/errors';
 import { getEscrowClient, RISK_PROFILES, type EscrowSignTransactionFn } from '@/lib/soroban/escrow-client';
+import { markSettled, trackSubmitted } from '@/lib/soroban/tracker';
 
 const defaultWalletSigner: EscrowSignTransactionFn = (xdr, opts) =>
   signWithWallet(xdr, opts?.networkPassphrase ?? getActiveConfig().passphrase);
@@ -176,21 +177,51 @@ export async function createAndFundCommitment({
       metadata: new Map<string, string>(),
     });
     const createSent = await createTx.signAndSend();
+    createTxHash = extractTxHash(createSent);
+    if (createTxHash) {
+      trackSubmitted({
+        hash: createTxHash,
+        method: 'create_commitment',
+        commitmentId: null,
+        network: getActiveConfig().network,
+      });
+    }
     const rawId = unwrapResult<unknown>(createSent.result);
     commitmentId = toBigIntId(rawId);
-    createTxHash = extractTxHash(createSent);
+    if (createTxHash) {
+      trackSubmitted({
+        hash: createTxHash,
+        method: 'create_commitment',
+        commitmentId: commitmentId.toString(),
+        network: getActiveConfig().network,
+      });
+      markSettled(createTxHash, 'SUCCESS');
+    }
   } catch (err) {
+    if (createTxHash) {
+      markSettled(createTxHash, 'FAILED', err instanceof Error ? err.message : String(err));
+    }
     throw toTxError(err);
   }
 
+  let fundTxHash: string | null = null;
   try {
     onProgress?.('funding');
     const fundTx = await client.fund_escrow({
       commitment_id: commitmentId,
     });
     const fundSent = await fundTx.signAndSend();
+    fundTxHash = extractTxHash(fundSent);
+    if (fundTxHash) {
+      trackSubmitted({
+        hash: fundTxHash,
+        method: 'fund_escrow',
+        commitmentId: commitmentId.toString(),
+        network: getActiveConfig().network,
+      });
+    }
     unwrapResult<void>(fundSent.result);
-    const fundTxHash = extractTxHash(fundSent);
+    if (fundTxHash) markSettled(fundTxHash, 'SUCCESS');
 
     return {
       status: 'funded',
@@ -200,6 +231,9 @@ export async function createAndFundCommitment({
       txHash: fundTxHash ?? createTxHash,
     };
   } catch (err) {
+    if (fundTxHash) {
+      markSettled(fundTxHash, 'FAILED', err instanceof Error ? err.message : String(err));
+    }
     return {
       status: 'created_unfunded',
       commitmentId: commitmentId.toString(),
@@ -223,16 +257,30 @@ export async function fundCommitment({
     signTransaction: customSigner ?? defaultWalletSigner,
   });
 
+  let txHash: string | null = null;
   try {
     const fundTx = await client.fund_escrow({
       commitment_id: id,
     });
     const fundSent = await fundTx.signAndSend();
+    txHash = extractTxHash(fundSent);
+    if (txHash) {
+      trackSubmitted({
+        hash: txHash,
+        method: 'fund_escrow',
+        commitmentId: id.toString(),
+        network: getActiveConfig().network,
+      });
+    }
     unwrapResult<void>(fundSent.result);
+    if (txHash) markSettled(txHash, 'SUCCESS');
     return {
-      txHash: extractTxHash(fundSent),
+      txHash,
     };
   } catch (err) {
+    if (txHash) {
+      markSettled(txHash, 'FAILED', err instanceof Error ? err.message : String(err));
+    }
     throw toTxError(err);
   }
 }

@@ -25,7 +25,6 @@ struct Ctx<'a> {
     client: EscrowContractClient<'a>,
     contract_id: Address,
     token: Address,
-    admin: Address,
     owner: Address,
 }
 
@@ -52,7 +51,6 @@ fn setup(env: &Env) -> Ctx<'_> {
         client,
         contract_id,
         token,
-        admin,
         owner,
     }
 }
@@ -480,6 +478,7 @@ fn commitment_funded_before_reservation_accounting_can_still_release() {
         let storage = env.storage().instance();
         storage.set(&DataKey::ReservedYield, &0i128);
         storage.remove(&id_key);
+        env.storage().persistent().remove(&id_key);
     });
     assert_status(&ctx, POOL_DEPOSIT, 0);
 

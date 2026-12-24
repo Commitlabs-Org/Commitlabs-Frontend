@@ -1,5 +1,5 @@
 use super::*;
-use soroban_sdk::{testutils::Address as _, token, Map};
+use soroban_sdk::{testutils::Address as _, Map};
 
 fn setup_env() -> (Env, Address, EscrowContractClient<'static>, Address, Address) {
     let env = Env::default();

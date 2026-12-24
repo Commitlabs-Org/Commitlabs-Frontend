@@ -41,6 +41,7 @@ vi.mock('@stellar/stellar-sdk', async (importActual) => {
     rpc: {
       ...actual.rpc,
       Server: vi.fn().mockImplementation(() => mockServer),
+      assembleTransaction: vi.fn(),
     },
     TransactionBuilder: class {
       addOperation = vi.fn().mockReturnThis();
@@ -64,8 +65,15 @@ vi.mock('@stellar/stellar-sdk', async (importActual) => {
 
 import { rpc } from '@stellar/stellar-sdk';
 
+function mockAssembledTx(built: unknown) {
+  vi.mocked(rpc.assembleTransaction).mockReturnValue({
+    build: () => built,
+  } as unknown as ReturnType<typeof rpc.assembleTransaction>);
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
+  mockAssembledTx({ toXDR: () => 'tx-xdr' });
   vi.mocked(getAddress).mockResolvedValue({ address: 'GCALLER' });
   vi.mocked(getNetwork).mockResolvedValue({
     network: 'TESTNET',
@@ -267,6 +275,57 @@ describe('prepareInvocation and submitPrepared', () => {
     }
     expect(mockSimulateTransaction).not.toHaveBeenCalled();
     expect(mockGetAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe('transaction assembly', () => {
+  const params = { method: 'dispute', args: [], source: 'GCALLER', signer: 'GCALLER' };
+  const assemblyError = {
+    name: 'TxError',
+    kind: 'failed',
+    message: 'Could not prepare the transaction for signing.',
+    hint: expect.any(String),
+  };
+
+  it('signs the assembled transaction rather than the raw one', async () => {
+    mockAssembledTx({ toXDR: () => 'assembled-xdr' });
+
+    await invokeContract(params);
+    expect(vi.mocked(signTransaction)).toHaveBeenCalledWith('assembled-xdr', expect.anything());
+  });
+
+  it('throws when assembleTransaction throws', async () => {
+    const cause = new Error('unsupported simulation: AAAAAgAAAAA=');
+    vi.mocked(rpc.assembleTransaction).mockImplementation(() => {
+      throw cause;
+    });
+
+    const err = await prepareInvocation(params).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TxError);
+    expect(err).toMatchObject(assemblyError);
+    expect((err as TxError).cause).toBe(cause);
+  });
+
+  it('throws when assembled tx has no toXDR', async () => {
+    mockAssembledTx({});
+
+    const err = await prepareInvocation(params).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TxError);
+    expect(err).toMatchObject(assemblyError);
+    expect((err as TxError).cause).toBeInstanceOf(TypeError);
+  });
+
+  it('does not call signTransaction on assembly failure', async () => {
+    vi.mocked(rpc.assembleTransaction).mockImplementation(() => {
+      throw new Error('assembly failed');
+    });
+    await expect(invokeContract(params)).rejects.toMatchObject(assemblyError);
+
+    mockAssembledTx({});
+    await expect(invokeContract(params)).rejects.toMatchObject(assemblyError);
+
+    expect(vi.mocked(signTransaction)).not.toHaveBeenCalled();
+    expect(mockSendTransaction).not.toHaveBeenCalled();
   });
 });
 

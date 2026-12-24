@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { nativeToScVal } from '@stellar/stellar-sdk';
+import { nativeToScVal, xdr } from '@stellar/stellar-sdk';
 import {
   validateCommitmentId,
   getCommitment,
@@ -11,6 +11,8 @@ import {
   normalizeCommitment,
   normalizeAttestation,
   normalizeDispute,
+  toBigIntValue,
+  toBoundedInt,
   MAX_U64,
 } from '../read';
 import { EscrowErrorCode, TxError } from '../errors';
@@ -94,6 +96,91 @@ describe('raw Soroban value normalization', () => {
   });
 });
 
+describe('strict coercion helpers', () => {
+  it.each([
+    [123n, 123n],
+    [123, 123n],
+    ['123', 123n],
+    ['-5', -5n],
+    [MAX_U64.toString(), MAX_U64],
+  ])('toBigIntValue accepts %s', (value, expected) => {
+    expect(toBigIntValue(value, 'amount')).toBe(expected);
+  });
+
+  it.each([
+    ['non-numeric string', 'abc'],
+    ['empty string', ''],
+    ['padded string', ' 1 '],
+    ['hex string', '0x10'],
+    ['decimal string', '1.5'],
+    ['fraction', 1.5],
+    ['NaN', NaN],
+    ['Infinity', Infinity],
+    ['unsafe integer', Number.MAX_SAFE_INTEGER + 1],
+    ['boolean', true],
+    ['object', {}],
+    ['array', [1]],
+    ['null', null],
+    ['undefined', undefined],
+  ])('toBigIntValue rejects %s with a TypeError naming the field', (_label, value) => {
+    expect(() => toBigIntValue(value, 'amount')).toThrow(TypeError);
+    expect(() => toBigIntValue(value, 'amount')).toThrow(/amount/);
+  });
+
+  it('toBoundedInt accepts inclusive bounds and returns a number', () => {
+    expect(toBoundedInt(0, 'score', 0, 100)).toBe(0);
+    expect(toBoundedInt(100n, 'score', 0, 100)).toBe(100);
+    expect(toBoundedInt('42', 'score', 0, 100)).toBe(42);
+  });
+
+  it.each([-1, 101, 1.5, 'abc', {}])('toBoundedInt rejects %s', (value) => {
+    expect(() => toBoundedInt(value, 'score', 0, 100)).toThrow(TypeError);
+    expect(() => toBoundedInt(value, 'score', 0, 100)).toThrow(/score/);
+  });
+});
+
+describe('normalizers reject malformed on-chain values', () => {
+  it.each([
+    ['amount', { amount: 1.5 }],
+    ['amount', { amount: {} }],
+    ['accruedYield', { accrued_yield: 'abc' }],
+    ['maturity', { maturity: 'abc' }],
+    ['createdAt', { created_at: {} }],
+    ['penaltyBps', { penalty_bps: 20000 }],
+    ['penaltyBps', { penalty_bps: 'abc' }],
+    ['complianceScore', { compliance_score: 101 }],
+  ])('normalizeCommitment names %s for %o', (field, raw) => {
+    expect(() => normalizeCommitment(raw)).toThrow(TypeError);
+    expect(() => normalizeCommitment(raw)).toThrow(field);
+  });
+
+  it.each([
+    ['complianceScore', { compliance_score: -1 }],
+    ['timestamp', { timestamp: 'abc' }],
+  ])('normalizeAttestation names %s for %o', (field, raw) => {
+    expect(() => normalizeAttestation(raw)).toThrow(TypeError);
+    expect(() => normalizeAttestation(raw)).toThrow(field);
+  });
+
+  it('normalizeDispute names disputedAt', () => {
+    expect(() => normalizeDispute({ disputed_at: 1.5 })).toThrow(TypeError);
+    expect(() => normalizeDispute({ disputed_at: 1.5 })).toThrow('disputedAt');
+  });
+
+  it('keeps defaults for absent fields', () => {
+    expect(normalizeCommitment({})).toMatchObject({
+      amount: 0n,
+      accruedYield: 0n,
+      maturity: 0n,
+      penaltyBps: 0,
+      complianceScore: 100,
+      createdAt: 0n,
+    });
+    expect(normalizeAttestation({})).toMatchObject({ complianceScore: 0, timestamp: 0n });
+    expect(normalizeDispute({ reason_category: 1 })).toMatchObject({ disputedAt: 0n });
+  });
+});
+
 describe('Soroban read helpers with mocked simulation', () => {
   let mockServer: { simulateTransaction: ReturnType<typeof vi.fn> };
 
@@ -123,10 +210,46 @@ describe('Soroban read helpers with mocked simulation', () => {
         ]),
       };
 
+      // nativeToScVal cannot encode JS Map objects; build the struct ScVal manually
+      // so it matches what the contract actually returns over the wire.
+      const metadataScVal = xdr.ScVal.scvMap([
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvString('purpose'),
+          val: xdr.ScVal.scvString('liquidity-escrow'),
+        }),
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvString('tier'),
+          val: xdr.ScVal.scvString('gold'),
+        }),
+      ]);
+
+      const commitmentWithoutMetadata = {
+        id: rawCommitment.id,
+        owner: rawCommitment.owner,
+        asset: rawCommitment.asset,
+        amount: rawCommitment.amount,
+        accrued_yield: rawCommitment.accrued_yield,
+        risk: rawCommitment.risk,
+        status: rawCommitment.status,
+        maturity: rawCommitment.maturity,
+        penalty_bps: rawCommitment.penalty_bps,
+        compliance_score: rawCommitment.compliance_score,
+        created_at: rawCommitment.created_at,
+      };
+
+      const baseScVal = nativeToScVal(commitmentWithoutMetadata);
+      // Inject the metadata entry into the struct map
+      const entries = baseScVal.map()!;
+      entries.push(
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvSymbol('metadata'),
+          val: metadataScVal,
+        }),
+      );
+      const retval = xdr.ScVal.scvMap(entries);
+
       mockServer.simulateTransaction.mockResolvedValue({
-        result: {
-          retval: nativeToScVal(rawCommitment),
-        },
+        result: { retval },
       });
 
       const res = await getCommitment('0', mockServer);
