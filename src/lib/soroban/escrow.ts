@@ -275,6 +275,34 @@ function isMissingMethodError(error: unknown): boolean {
 }
 
 /**
+ * Reads a bounded page of currently open dispute ids. Returns null only when
+ * the deployed contract predates `get_open_disputes`.
+ */
+export async function getOpenDisputes(
+  start: number,
+  limit: number,
+): Promise<string[] | null> {
+  try {
+    const raw = await simulateEscrowRead('get_open_disputes', [
+      nativeToScVal(start, { type: 'u32' }),
+      nativeToScVal(limit, { type: 'u32' }),
+    ]);
+    if (!Array.isArray(raw)) {
+      throw new TypeError('Expected get_open_disputes to return an array of commitment ids.');
+    }
+    return raw.map((id) => {
+      if (typeof id === 'bigint' && id >= 0n) return id.toString();
+      if (typeof id === 'string' && /^\d+$/.test(id)) return id;
+      if (typeof id === 'number' && Number.isSafeInteger(id) && id >= 0) return String(id);
+      throw new TypeError('get_open_disputes returned an invalid commitment id.');
+    });
+  } catch (error) {
+    if (isMissingMethodError(error)) return null;
+    throw error;
+  }
+}
+
+/**
  * Prepares and simulates `dispute_with_category(commitment_id, caller, category, reason)`
  * without prompting the wallet to sign. Falls back to legacy `dispute` if the
  * deployed contract does not expose `dispute_with_category`.

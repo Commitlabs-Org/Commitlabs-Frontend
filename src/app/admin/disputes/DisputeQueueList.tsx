@@ -45,14 +45,16 @@ export function DisputeQueueList({ items, selectedId, onSelect }: DisputeQueueLi
         </thead>
         <tbody>
           {items.map((item) => {
-            const rawReason = item.dispute?.reasonText || item.disputeEvent.description || '';
+            const rawReason = item.dispute?.reasonText || item.disputeEvent?.description || '';
             const preview = truncateReason(rawReason, QUEUE_REASON_PREVIEW_LIMIT, true);
             const category = item.dispute?.reasonCategory ?? DisputeCategory.Other;
             const categoryLabel =
               DISPUTE_CATEGORY_LABELS[category] ?? DISPUTE_CATEGORY_LABELS[DisputeCategory.Other];
             const disputedSeconds = item.dispute
               ? Math.floor(item.dispute.disputedAt.getTime() / 1000)
-              : Math.floor(new Date(item.disputeEvent.at).getTime() / 1000);
+              : item.disputeEvent
+                ? Math.floor(new Date(item.disputeEvent.at).getTime() / 1000)
+                : 0;
             const isSelected = selectedId === item.commitmentId;
 
             return (
