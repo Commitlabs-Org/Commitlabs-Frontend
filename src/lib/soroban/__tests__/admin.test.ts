@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { Keypair, Address, nativeToScVal, xdr } from '@stellar/stellar-sdk';
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Address, nativeToScVal, xdr } from '@stellar/stellar-sdk';
 import {
   validateGracePeriod,
   validateViolationThreshold,
@@ -33,8 +34,8 @@ vi.mock('../tx', () => ({
   simulateRead: vi.fn(),
 }));
 
-const validAdmin = Keypair.random().publicKey();
-const validNewAdmin = Keypair.random().publicKey();
+const validAdmin = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
+const validNewAdmin = 'GDUTHCF37UX32EMANXIL2WOOVEDP47GHBOENQWQV4PXDZE4LPMCZD56';
 
 beforeEach(() => {
   vi.resetAllMocks();

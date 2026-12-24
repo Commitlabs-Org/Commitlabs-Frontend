@@ -1,4 +1,5 @@
-import { nativeToScVal, scValToNative, Keypair } from '@stellar/stellar-sdk';
+// @vitest-environment node
+import { nativeToScVal, scValToNative } from '@stellar/stellar-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { refundPartial } from '../escrow';
 import { invokeContract } from '../tx';
@@ -7,7 +8,7 @@ vi.mock('../tx', () => ({
   invokeContract: vi.fn(),
 }));
 
-const caller = Keypair.random().publicKey();
+const caller = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
 
 beforeEach(() => vi.resetAllMocks());
 

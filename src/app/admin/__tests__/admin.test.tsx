@@ -11,6 +11,12 @@ import * as protocolStatusModule from '@/lib/soroban/protocol-status';
 import * as walletModule from '@/lib/wallet';
 import { submitPrepared } from '@/lib/soroban/tx';
 
+
+const ADMIN_ADDRESS = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
+const NON_ADMIN_ADDRESS = 'GDUTHCF37UX32EMANXIL2WOOVEDP47GHBOENQWQV4PXDZE4LPMCZD56';
+const PENDING_ADMIN_ADDRESS = 'GCXLZWZWKCZJRGNVNJZ5FKXKPVTSMQ3A4F4F3GKMTCJYF5D2HKXVTFYX';
+const VALID_FEE_RECIPIENT = 'GBOVKZBEM2CT3QQ2ASI3MC2ASV4O6XVBR4FWONQOO55HSKNQMY4X6VY';
+
 import { Keypair } from '@stellar/stellar-sdk';
 
 vi.mock('@/lib/soroban/tx', () => ({
@@ -24,6 +30,7 @@ const ADMIN_ADDRESS = Keypair.random().publicKey();
 const NON_ADMIN_ADDRESS = Keypair.random().publicKey();
 const PENDING_ADMIN_ADDRESS = Keypair.random().publicKey();
 const VALID_FEE_RECIPIENT = Keypair.random().publicKey();
+
 
 const mockRefreshProtocolStatus = vi.fn().mockResolvedValue(undefined);
 const mockGetYieldPoolStatus = vi.fn();
