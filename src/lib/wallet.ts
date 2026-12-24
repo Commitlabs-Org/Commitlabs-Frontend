@@ -2,6 +2,39 @@ import { getActiveConfig, friendbotAccountUrl } from './config';
 import { fetchJson, type HttpErrorKind } from './http';
 import { NETWORKS } from './network';
 import { TxError } from './soroban/errors';
+import { readRaw, writeRaw, removeRaw } from './storage';
+
+const WALLET_REMEMBERED_KEY = 'commitlabs_wallet_remembered';
+
+/** Persists the opt-in "remember me" flag. No address or secret is stored. */
+export function rememberWallet(): void {
+  writeRaw(WALLET_REMEMBERED_KEY, '1');
+}
+
+/** Clears the "remember me" flag. */
+export function forgetWallet(): void {
+  removeRaw(WALLET_REMEMBERED_KEY);
+}
+
+/** Returns true when the user previously opted in to silent reconnect. */
+export function isWalletRemembered(): boolean {
+  return readRaw(WALLET_REMEMBERED_KEY) === '1';
+}
+
+/**
+ * Silently reads the current Freighter address without prompting the user.
+ * Returns null when Freighter is unavailable or not already authorized.
+ */
+export async function getWalletAddressSilent(): Promise<string | null> {
+  try {
+    const f = await import('@stellar/freighter-api');
+    const result = await f.getAddress();
+    if (result.error || !result.address) return null;
+    return result.address;
+  } catch {
+    return null;
+  }
+}
 
 export type XlmBalanceResult =
   | { status: 'success'; balance: string }

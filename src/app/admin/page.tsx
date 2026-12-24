@@ -24,6 +24,9 @@ import {
   validateGracePeriod,
   validateViolationThreshold,
   validateAddress,
+  addAttestor,
+  removeAttestor,
+  isAttestor,
   MAX_LOCK_DURATION_SECONDS,
 } from '@/lib/soroban/admin';
 import { getYieldPoolStatus } from '@/lib/soroban/protocol-status';
@@ -64,6 +67,15 @@ export default function AdminPage() {
   const [withdrawInput, setWithdrawInput] = useState('');
   const [prepared, setPrepared] = useState<PreparedInvocation | null>(null);
 
+  // Attestor state
+  const [attestorInput, setAttestorInput] = useState('');
+  const [attestorErr, setAttestorErr] = useState<string | null>(null);
+  const [sessionAttestors, setSessionAttestors] = useState<string[]>([]);
+  const [checkAttestorInput, setCheckAttestorInput] = useState('');
+  const [checkAttestorErr, setCheckAttestorErr] = useState<string | null>(null);
+  const [checkAttestorResult, setCheckAttestorResult] = useState<boolean | null>(null);
+  const [checkAttestorPending, setCheckAttestorPending] = useState(false);
+
   // Form validation errors
   const [gracePeriodErr, setGracePeriodErr] = useState<string | null>(null);
   const [thresholdErr, setThresholdErr] = useState<string | null>(null);
@@ -80,7 +92,9 @@ export default function AdminPage() {
     | { type: 'threshold'; value: number }
     | { type: 'fee_recipient'; value: string }
     | { type: 'propose_admin'; value: string }
-    | { type: 'cancel_admin' };
+    | { type: 'cancel_admin' }
+    | { type: 'add_attestor'; value: string }
+    | { type: 'remove_attestor'; value: string };
 
   const [activeDialog, setActiveDialog] = useState<DialogAction | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -259,6 +273,19 @@ export default function AdminPage() {
         case 'cancel_admin':
           await cancelAdminProposal(address);
           setSuccessMessage('Admin proposal cancelled successfully.');
+          break;
+        case 'add_attestor':
+          await addAttestor({ attestor: activeDialog.value, caller: address });
+          setAttestorInput('');
+          setSessionAttestors((prev) =>
+            prev.includes(activeDialog.value) ? prev : [...prev, activeDialog.value],
+          );
+          setSuccessMessage(`Attestor ${activeDialog.value} added successfully.`);
+          break;
+        case 'remove_attestor':
+          await removeAttestor({ attestor: activeDialog.value, caller: address });
+          setSessionAttestors((prev) => prev.filter((a) => a !== activeDialog.value));
+          setSuccessMessage(`Attestor ${activeDialog.value} removed.`);
           break;
       }
       setActiveDialog(null);
@@ -632,8 +659,7 @@ export default function AdminPage() {
 
             {/* Two-Step Admin Handover Form */}
             <div className="card">
-              <h3>Two-Step Admin Handover</h3>
-              <p className="muted small">
+              <h3>Two-Step Admin Handover</h3>              <p className="muted small">
                 Transfer contract administrator rights. The proposed admin must accept the nomination before the transfer takes effect.
               </p>
 
@@ -696,6 +722,164 @@ export default function AdminPage() {
                 </div>
               </form>
             </div>
+
+            {/* Attestors Card */}
+            <div className="card">
+              <h3>Attestor Allowlist</h3>
+              <p className="muted small">
+                Manage the addresses authorised to record compliance attestation scores. The contract
+                has no enumeration endpoint, so addresses added this session are listed below.
+              </p>
+
+              {/* Check whether an address is an attestor */}
+              <form
+                noValidate
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const res = validateAddress(checkAttestorInput, 'Address');
+                  if (!res.valid || !res.value) {
+                    setCheckAttestorErr(res.error ?? 'Invalid address.');
+                    setCheckAttestorResult(null);
+                    return;
+                  }
+                  setCheckAttestorErr(null);
+                  setCheckAttestorResult(null);
+                  setCheckAttestorPending(true);
+                  try {
+                    const result = await isAttestor(res.value);
+                    setCheckAttestorResult(result);
+                  } catch {
+                    setCheckAttestorErr('Could not check attestor status. Try again.');
+                  } finally {
+                    setCheckAttestorPending(false);
+                  }
+                }}
+                style={{ marginTop: '16px' }}
+              >
+                <div className="field">
+                  <label htmlFor="check-attestor-input">Check Address</label>
+                  <div className="row" style={{ gap: '8px' }}>
+                    <input
+                      id="check-attestor-input"
+                      type="text"
+                      value={checkAttestorInput}
+                      onChange={(e) => {
+                        setCheckAttestorInput(e.target.value);
+                        setCheckAttestorErr(null);
+                        setCheckAttestorResult(null);
+                      }}
+                      placeholder="G... or C..."
+                      aria-invalid={!!checkAttestorErr}
+                      aria-describedby={
+                        checkAttestorErr
+                          ? 'check-attestor-error'
+                          : checkAttestorResult !== null
+                            ? 'check-attestor-result'
+                            : undefined
+                      }
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-ghost"
+                      disabled={checkAttestorPending || !checkAttestorInput.trim()}
+                    >
+                      {checkAttestorPending ? 'Checking...' : 'Check'}
+                    </button>
+                  </div>
+                  {checkAttestorErr && (
+                    <span id="check-attestor-error" className="err small" role="alert">
+                      {checkAttestorErr}
+                    </span>
+                  )}
+                  {checkAttestorResult !== null && (
+                    <span
+                      id="check-attestor-result"
+                      className="small"
+                      role="status"
+                      style={{ color: checkAttestorResult ? 'var(--ok)' : 'var(--warn)' }}
+                    >
+                      {checkAttestorResult ? '✓ This address is an attestor.' : '✗ This address is not an attestor.'}
+                    </span>
+                  )}
+                </div>
+              </form>
+
+              {/* Add attestor form */}
+              <form
+                noValidate
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const res = validateAddress(attestorInput, 'Attestor');
+                  if (!res.valid || !res.value) {
+                    setAttestorErr(res.error ?? 'Invalid address.');
+                    return;
+                  }
+                  setAttestorErr(null);
+                  setActiveDialog({ type: 'add_attestor', value: res.value });
+                }}
+                style={{ marginTop: '16px' }}
+              >
+                <div className="field">
+                  <label htmlFor="add-attestor-input">Add Attestor Address</label>
+                  <input
+                    id="add-attestor-input"
+                    type="text"
+                    value={attestorInput}
+                    onChange={(e) => {
+                      setAttestorInput(e.target.value);
+                      if (attestorErr) setAttestorErr(null);
+                    }}
+                    placeholder="G... or C..."
+                    aria-invalid={!!attestorErr}
+                    aria-describedby={attestorErr ? 'add-attestor-error' : undefined}
+                  />
+                  {attestorErr && (
+                    <span id="add-attestor-error" className="err small" role="alert">
+                      {attestorErr}
+                    </span>
+                  )}
+                </div>
+                <div style={{ marginTop: '12px' }}>
+                  <button type="submit" className="btn btn-primary" disabled={!attestorInput.trim()}>
+                    Add Attestor
+                  </button>
+                </div>
+              </form>
+
+              {/* Session-local attestor list with per-row remove */}
+              {sessionAttestors.length > 0 && (
+                <div style={{ marginTop: '20px' }}>
+                  <h4 className="muted small" style={{ margin: '0 0 8px' }}>
+                    Added this session
+                  </h4>
+                  <ul className="stack" style={{ gap: '8px', listStyle: 'none', padding: 0 }}>
+                    {sessionAttestors.map((addr) => (
+                      <li
+                        key={addr}
+                        className="row between"
+                        style={{
+                          padding: '8px 12px',
+                          background: 'var(--bg2)',
+                          borderRadius: '8px',
+                          flexWrap: 'wrap',
+                          gap: '8px',
+                        }}
+                      >
+                        <code style={{ wordBreak: 'break-all', flex: '1 1 200px' }}>{addr}</code>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => setActiveDialog({ type: 'remove_attestor', value: addr })}
+                        >
+                          Remove
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -718,7 +902,11 @@ export default function AdminPage() {
                       ? 'Propose New Admin?'
                       : activeDialog?.type === 'cancel_admin'
                         ? 'Cancel Admin Proposal?'
-                        : 'Confirm Action'
+                        : activeDialog?.type === 'add_attestor'
+                          ? 'Add Attestor?'
+                          : activeDialog?.type === 'remove_attestor'
+                            ? 'Remove Attestor?'
+                            : 'Confirm Action'
         }
         description={
           activeDialog?.type === 'pause'
@@ -735,10 +923,14 @@ export default function AdminPage() {
                       ? `Propose ${activeDialog.value} as the contract admin? You will remain admin until they accept.`
                       : activeDialog?.type === 'cancel_admin'
                         ? `Cancel the pending admin nomination for ${pendingAdminAddress}?`
-                        : undefined
+                        : activeDialog?.type === 'add_attestor'
+                          ? `Grant attestation rights to ${activeDialog.value}?`
+                          : activeDialog?.type === 'remove_attestor'
+                            ? `Revoke attestation rights from ${activeDialog.value}?`
+                            : undefined
         }
         confirmLabel={activeDialog?.type === 'pause' ? 'Pause' : 'Confirm'}
-        destructive={activeDialog?.type === 'pause' || activeDialog?.type === 'cancel_admin'}
+        destructive={activeDialog?.type === 'pause' || activeDialog?.type === 'cancel_admin' || activeDialog?.type === 'remove_attestor'}
         pending={isSubmitting}
         onConfirm={handleConfirmAction}
         onCancel={() => {

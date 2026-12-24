@@ -24,6 +24,8 @@ import { TransferPanel } from '@/components/TransferPanel';
 import { OwnerActions } from '@/components/OwnerActions';
 import { CommitmentTimeline } from '@/components/CommitmentTimeline';
 import { CopyButton } from '@/components/CopyButton';
+import { RecordAttestationForm } from '@/components/RecordAttestationForm';
+import { useWallet } from '@/components/WalletProvider';
 
 interface PageProps {
   params: {
@@ -33,6 +35,7 @@ interface PageProps {
 
 export default function CommitmentDetailPage({ params }: PageProps) {
   const { config } = useNetwork();
+  const { address: connectedAddress } = useWallet();
   const rawId = params?.id ?? '';
   const validation = validateCommitmentId(rawId);
 
@@ -626,8 +629,16 @@ export default function CommitmentDetailPage({ params }: PageProps) {
         )}
       </section>
 
-      {/* Section: Metadata (Arbitrary key/value pairs) */}
-      {metadataEntries.length > 0 && (
+      {/* Section: Record Attestation (only shown to allowlisted attestors for funded commitments) */}
+      {st === 'funded' && (
+        <RecordAttestationForm
+          commitmentId={commitment.id}
+          connectedAddress={connectedAddress}
+          onRecorded={fetchData}
+        />
+      )}
+
+      {/* Section: Metadata (Arbitrary key/value pairs) */}      {metadataEntries.length > 0 && (
         <section className="card mt" aria-labelledby="metadata-heading">
           <h2 id="metadata-heading">Commitment Metadata</h2>
           <ul className="kv">

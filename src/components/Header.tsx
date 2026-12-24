@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { useWallet } from './WalletProvider';
 import { shortAddress } from '@/lib/format';
@@ -13,6 +14,7 @@ import { useLocale } from '@/lib/i18n/LocaleProvider';
 import { SUPPORTED_LOCALES } from '@/lib/i18n/locale';
 import { explorerTx } from '@/lib/config';
 import { useTrackedTransactions } from './TxTrackerProvider';
+import type React from 'react';
 
 export function Header() {
   const t = useT();
@@ -26,6 +28,22 @@ export function Header() {
       networkPassphrase)
     : null;
 
+  // Announce account changes via aria-live for screen readers.
+  const [announcement, setAnnouncement] = useState('');
+  const prevAddressRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const prev = prevAddressRef.current;
+    prevAddressRef.current = address;
+    // Only announce when both prev and current are set and they differ (account switch).
+    if (prev !== null && address !== null && prev !== address) {
+      setAnnouncement(`Wallet account switched to ${shortAddress(address)}.`);
+      const timer = window.setTimeout(() => setAnnouncement(''), 3_000);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [address]);
+
   const LINKS = [
     { href: '/create', label: t('header.nav.create') },
     { href: '/dashboard', label: t('header.nav.dashboard') },
@@ -35,6 +53,10 @@ export function Header() {
 
   return (
     <header className="header">
+      {/* Polite live region for account-change announcements */}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
       <div className="container header-inner">
         <Link href="/" className="brand" aria-label={t('header.home')}>
           <span className="brand-mark" aria-hidden="true" />
