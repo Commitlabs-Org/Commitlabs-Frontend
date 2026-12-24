@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { nativeToScVal } from '@stellar/stellar-sdk';
+import { nativeToScVal, xdr } from '@stellar/stellar-sdk';
 import {
   validateCommitmentId,
   getCommitment,
@@ -210,10 +210,46 @@ describe('Soroban read helpers with mocked simulation', () => {
         ]),
       };
 
+      // nativeToScVal cannot encode JS Map objects; build the struct ScVal manually
+      // so it matches what the contract actually returns over the wire.
+      const metadataScVal = xdr.ScVal.scvMap([
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvString('purpose'),
+          val: xdr.ScVal.scvString('liquidity-escrow'),
+        }),
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvString('tier'),
+          val: xdr.ScVal.scvString('gold'),
+        }),
+      ]);
+
+      const commitmentWithoutMetadata = {
+        id: rawCommitment.id,
+        owner: rawCommitment.owner,
+        asset: rawCommitment.asset,
+        amount: rawCommitment.amount,
+        accrued_yield: rawCommitment.accrued_yield,
+        risk: rawCommitment.risk,
+        status: rawCommitment.status,
+        maturity: rawCommitment.maturity,
+        penalty_bps: rawCommitment.penalty_bps,
+        compliance_score: rawCommitment.compliance_score,
+        created_at: rawCommitment.created_at,
+      };
+
+      const baseScVal = nativeToScVal(commitmentWithoutMetadata);
+      // Inject the metadata entry into the struct map
+      const entries = baseScVal.map()!;
+      entries.push(
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvSymbol('metadata'),
+          val: metadataScVal,
+        }),
+      );
+      const retval = xdr.ScVal.scvMap(entries);
+
       mockServer.simulateTransaction.mockResolvedValue({
-        result: {
-          retval: nativeToScVal(rawCommitment),
-        },
+        result: { retval },
       });
 
       const res = await getCommitment('0', mockServer);
