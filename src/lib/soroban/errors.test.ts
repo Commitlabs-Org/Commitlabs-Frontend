@@ -15,7 +15,8 @@ const fixtures = readdirSync(fixtureDirectory)
   .map(
     (file) =>
       [file, JSON.parse(readFileSync(join(fixtureDirectory, file), 'utf8')) as ErrorFixture] as const,
-  );
+  )
+  .filter(([, fixture]) => 'input' in fixture);
 
 describe('toTxError fixtures', () => {
   it.each(fixtures)('maps %s', (_file, fixture) => {
@@ -30,7 +31,7 @@ describe('contract error table', () => {
   it('contains all stable escrow error codes with a message and recovery hint', () => {
     for (
       let code = EscrowErrorCode.AlreadyInitialized;
-      code <= EscrowErrorCode.InvalidWasmHash;
+      code <= EscrowErrorCode.ReasonTooLong;
       code += 1
     ) {
       expect(CONTRACT_ERRORS[code]).toMatchObject({
@@ -51,7 +52,7 @@ describe('contract error table', () => {
     expect(errorBlock).not.toBeNull();
 
     const contractErrors = [...(errorBlock?.[1] ?? '').matchAll(/^\s*(\w+)\s*=\s*(\d+)\s*,/gm)];
-    expect(contractErrors).toHaveLength(22);
+    expect(contractErrors).toHaveLength(23);
     for (const [, name, rawCode] of contractErrors) {
       const code = Number(rawCode) as EscrowErrorCode;
       expect(CONTRACT_ERRORS[code]).toMatchObject({ name, code });

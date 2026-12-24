@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import type { rpc, xdr } from '@stellar/stellar-sdk';
+import { rpc, xdr, Contract, scValToNative, Account, TransactionBuilder } from '@stellar/stellar-sdk';
 import { getActiveConfig } from './config';
 import type { RiskProfile } from './yield';
 
@@ -65,9 +65,6 @@ export async function getProtocolParams(
   }
 
   try {
-    const { rpc, Contract, xdr, scValToNative, Account, TransactionBuilder } =
-      await import('@stellar/stellar-sdk');
-
     const server = options.customServer || new rpc.Server(config.sorobanRpcUrl);
     const contract = new Contract(contractId);
     // Arbitrary dummy account for simulation (read-only calls require no auth signature)
