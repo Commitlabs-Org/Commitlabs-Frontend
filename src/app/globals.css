@@ -379,6 +379,14 @@ td code { word-break: break-all; }
   animation: pulse-badge 2s infinite ease-in-out;
 }
 
+.tx-tracker { position: relative; }
+.tx-tracker > summary { list-style: none; }
+.tx-tracker > summary::-webkit-details-marker { display: none; }
+.tx-tracker-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-size: .75rem; }
+.tx-tracker-list { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; min-width: 240px; max-width: min(360px, 90vw); max-height: 320px; overflow: auto; margin: 0; padding: 8px; list-style: none; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.tx-tracker-list a { display: block; overflow-wrap: anywhere; padding: 8px; border-radius: 6px; color: var(--text); text-decoration: none; }
+.tx-tracker-list a:hover { background: var(--bg2); }
+
 @keyframes pulse-badge {
   0%, 100% {
     transform: scale(1);

@@ -62,3 +62,9 @@ export function subscribeStorage(key: string, handler: () => void): () => void {
   window.addEventListener('storage', listener);
   return () => window.removeEventListener('storage', listener);
 }
+
+/** Notifies same-tab subscribers after a storage-backed value changes. */
+export function notifyStorage(key: string): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new StorageEvent('storage', { key }));
+}
