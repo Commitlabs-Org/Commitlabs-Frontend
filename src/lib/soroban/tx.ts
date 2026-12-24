@@ -169,16 +169,18 @@ export async function prepareInvocation({
   const rawReturnValue = (simulation as { result?: { retval?: unknown } }).result?.retval;
   const authEntries = (simulation as { result?: { auth?: unknown[] } }).result?.auth ?? [];
 
-  let assembledTx: { toXDR: () => string } = tx;
-  if (typeof rpc.assembleTransaction === 'function') {
-    try {
-      const built = rpc.assembleTransaction(tx, simulation as rpc.Api.SimulateTransactionSuccessResponse).build();
-      if (built && typeof built.toXDR === 'function') {
-        assembledTx = built;
-      }
-    } catch {
-      assembledTx = tx;
+  // The raw tx has no Soroban resource data or auth entries, so it must never reach the wallet.
+  let assembledTx: { toXDR: () => string };
+  try {
+    assembledTx = rpc.assembleTransaction(tx, simulation as rpc.Api.SimulateTransactionSuccessResponse).build();
+    if (typeof assembledTx?.toXDR !== 'function') {
+      throw new TypeError('assembleTransaction did not build a serializable transaction.');
     }
+  } catch (err) {
+    throw new TxError('failed', 'Could not prepare the transaction for signing.', {
+      hint: 'Refresh the page and try again. If the problem continues, contact support.',
+      cause: err,
+    });
   }
 
   const decodedArgs = args.map((arg) => decodeScVal(arg));
