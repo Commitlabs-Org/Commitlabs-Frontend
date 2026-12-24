@@ -59,13 +59,13 @@ describe('Route loading skeletons and error boundaries', () => {
     const error = new Error(maliciousMsg);
 
     const { container } = render(<ActivityError error={error} reset={() => {}} />);
-    expect(screen.getByText(new RegExp(maliciousMsg))).toBeDefined();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(maliciousMsg);
     expect(container.querySelector('img')).toBeNull();
 
     const { container: detailContainer } = render(
       <CommitmentDetailError error={error} reset={() => {}} />
     );
-    expect(screen.getByText(new RegExp(maliciousMsg))).toBeDefined();
+    expect(detailContainer.querySelector('[role="alert"]')?.textContent).toContain(maliciousMsg);
     expect(detailContainer.querySelector('img')).toBeNull();
   });
 });
