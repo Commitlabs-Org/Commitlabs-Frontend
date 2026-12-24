@@ -70,6 +70,9 @@ pub const MAX_USER_COMMITMENTS_PAGE_LIMIT: u32 = 25;
 /// Maximum number of owner commitment ids returned by a single paginated read.
 const MAX_OWNER_COMMITMENTS_PAGE_LIMIT: u32 = 100;
 
+/// Maximum number of open dispute ids returned by a single paginated read.
+const MAX_OPEN_DISPUTES_PAGE_LIMIT: u32 = 100;
+
 /// Maximum number of attestation records retained per commitment.
 ///
 /// The stored history acts as a ring buffer: once this many records exist the
@@ -140,6 +143,8 @@ pub enum DataKey {
     PendingOwner(u64),
     /// Index of commitment ids with pending ownership transfers addressed to a recipient.
     IncomingOffers(Address),
+    /// List of commitment ids with currently open disputes.
+    OpenDisputes,
 }
 
 /// Risk profile chosen at creation time. Determines the early-exit penalty
@@ -1205,7 +1210,9 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .set(&dispute_key, &dispute_record);
-        Self::bump_persistent_entry_to_maturity(&env, &dispute_key, c.maturity);
+        Self::bump_persistent_ttl(&env, &DataKey::Commitment(commitment_id));
+        Self::bump_persistent_ttl(&env, &dispute_key);
+        Self::index_open_dispute(&env, commitment_id);
 
         Self::publish_commitment_event(
             &env,
@@ -1275,6 +1282,7 @@ impl EscrowContract {
         }
 
         Self::save(&env, &c);
+        Self::deindex_open_dispute(&env, commitment_id);
         token.transfer(&contract, &c.owner, &paid);
 
         env.events().publish(
@@ -1846,6 +1854,30 @@ impl EscrowContract {
         Self::owner_commitment_ids_page(&env, owner, start, limit)
     }
 
+    /// Return a bounded page of commitment ids with currently open disputes.
+    pub fn get_open_disputes(env: Env, start: u32, limit: u32) -> Vec<u64> {
+        let ids: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::OpenDisputes)
+            .unwrap_or_else(|| Vec::new(&env));
+        let capped_limit = limit.min(MAX_OPEN_DISPUTES_PAGE_LIMIT);
+        let mut page = Vec::new(&env);
+
+        if capped_limit == 0 || start >= ids.len() {
+            return page;
+        }
+
+        let end = start.saturating_add(capped_limit).min(ids.len());
+        let mut index = start;
+        while index < end {
+            page.push_back(ids.get(index).unwrap());
+            index += 1;
+        }
+
+        page
+    }
+
     /// Retrieve the dispute record for a commitment.
     pub fn get_dispute(env: Env, commitment_id: u64) -> Option<DisputeRecord> {
         env.storage()
@@ -2187,6 +2219,54 @@ impl EscrowContract {
         Self::refresh_owner_index_ttl(env, owner, &ids);
     }
 
+    fn index_open_dispute(env: &Env, id: u64) {
+        let key = DataKey::OpenDisputes;
+        let mut ids: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(env));
+        let mut exists = false;
+        let mut index = 0;
+        while index < ids.len() {
+            if ids.get(index).unwrap() == id {
+                exists = true;
+                break;
+            }
+            index += 1;
+        }
+        if !exists {
+            ids.push_back(id);
+            env.storage().persistent().set(&key, &ids);
+        }
+        Self::bump_persistent_ttl(env, &key);
+    }
+
+    fn deindex_open_dispute(env: &Env, id: u64) {
+        let key = DataKey::OpenDisputes;
+        let ids: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(env));
+        let mut out: Vec<u64> = Vec::new(env);
+        let mut index = 0;
+        while index < ids.len() {
+            let current = ids.get(index).unwrap();
+            if current != id {
+                out.push_back(current);
+            }
+            index += 1;
+        }
+
+        if out.is_empty() {
+            env.storage().persistent().remove(&key);
+        } else {
+            env.storage().persistent().set(&key, &out);
+            Self::bump_persistent_ttl(env, &key);
+        }
+    }
+
     fn owner_commitment_ids(env: &Env, owner: Address) -> Vec<u64> {
         env.storage()
             .persistent()
@@ -2473,6 +2553,8 @@ mod test_golden_math;
 mod test_reads;
 #[cfg(test)]
 mod test_dispute;
+#[cfg(test)]
+mod test_dispute_index;
 #[cfg(test)]
 mod test_owner_reads;
 #[cfg(test)]
