@@ -25,7 +25,6 @@ struct Ctx<'a> {
     client: EscrowContractClient<'a>,
     contract_id: Address,
     token: Address,
-    admin: Address,
     owner: Address,
 }
 
@@ -52,7 +51,6 @@ fn setup(env: &Env) -> Ctx<'_> {
         client,
         contract_id,
         token,
-        admin,
         owner,
     }
 }

@@ -3,8 +3,8 @@ extern crate std;
 
 use crate::{DataKey, EscrowContract, EscrowContractClient, Error, RiskProfile};
 use soroban_sdk::{
-    testutils::{Address as _, Ledger as _, AuthorizedFunction, AuthorizedInvocation, MockAuth, MockAuthInvoke},
-    Address, BytesN, Env, IntoVal, String, Symbol, Val,
+    testutils::{Address as _, MockAuth, MockAuthInvoke},
+    Address, BytesN, Env, IntoVal, String,
 };
 
 fn setup() -> (Env, EscrowContractClient<'static>, Address, Address, Address, Address) {
@@ -107,9 +107,8 @@ fn grace_period_zero_accepted() {
 
 #[test]
 fn non_admin_cannot_deposit_yield_pool() {
-    let (env, client, admin, _fee_recipient, token, attacker) = setup();
+    let (env, client, _admin, _fee_recipient, token, attacker) = setup();
 
-    let token_client = soroban_sdk::token::Client::new(&env, &token);
     let token_admin_client = soroban_sdk::token::StellarAssetClient::new(&env, &token);
     let mint_amount = 10_000_000i128;
     token_admin_client.mint(&attacker, &mint_amount);
@@ -258,7 +257,7 @@ fn non_admin_cannot_pause() {
 
 #[test]
 fn non_admin_cannot_unpause() {
-    let (env, client, admin, _fee_recipient, _token, attacker) = setup();
+    let (env, client, _admin, _fee_recipient, _token, attacker) = setup();
 
     // First pause as admin
     client.pause();
@@ -303,7 +302,6 @@ fn non_admin_cannot_resolve_dispute() {
 
     // Setup: create, fund, and dispute a commitment
     let owner = Address::generate(&env);
-    let token_client = soroban_sdk::token::Client::new(&env, &token);
     let token_admin_client = soroban_sdk::token::StellarAssetClient::new(&env, &token);
     token_admin_client.mint(&owner, &100_000i128);
     token_admin_client.mint(&admin, &10_000i128);
