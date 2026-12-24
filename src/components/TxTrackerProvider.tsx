@@ -58,7 +58,7 @@ export function TxTrackerProvider({ children }: { children: ReactNode }) {
                 markSettled(
                   entry.hash,
                   'FAILED',
-                  result.resultXdr || `Transaction ${entry.hash} failed on chain.`,
+                  result.resultXdr?.toXDR('base64') || `Transaction ${entry.hash} failed on chain.`,
                 );
               }
             } catch (error) {
