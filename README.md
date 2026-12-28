@@ -3,6 +3,7 @@
 [![Live demo](https://img.shields.io/badge/live-demo-5eead4)](https://commitlabs-frontend-pi.vercel.app)
 ![Stellar testnet](https://img.shields.io/badge/network-stellar%20testnet-818cf8)
 ![Next.js 14](https://img.shields.io/badge/Next.js-14-black)
+[![Frontend CI](https://github.com/CommitLabs/commitlabs-frontend/actions/workflows/frontend.yml/badge.svg)](https://github.com/CommitLabs/commitlabs-frontend/actions/workflows/frontend.yml)
 
 **Liquidity as a commitment.** CommitLabs turns passive liquidity into enforceable, attestable on-chain
 commitments on Stellar Soroban. Pick a risk profile, set amount, lock duration, loss tolerance and early-exit
