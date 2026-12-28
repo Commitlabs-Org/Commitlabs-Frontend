@@ -26,10 +26,10 @@ fn dispute_adds_to_index_and_resolution_removes_it() {
 
     f.client
         .dispute(&id, &f.owner, &String::from_str(&env, "Open dispute"));
-    assert_eq!(f.client.get_open_disputes(0, 100), Vec::from_array(&env, [id]));
+    assert_eq!(f.client.get_open_disputes(&0, &100), Vec::from_array(&env, [id]));
 
     f.client.resolve_dispute(&id, &true);
-    assert!(f.client.get_open_disputes(0, 100).is_empty());
+    assert!(f.client.get_open_disputes(&0, &100).is_empty());
 }
 
 #[test]
@@ -37,7 +37,7 @@ fn open_disputes_pages_are_capped_and_handle_empty_ranges() {
     let env = Env::default();
     let f = setup(&env);
     let contract = f.contract_id.clone();
-    let mut ids = Vec::new(&env);
+    let mut ids: Vec<u64> = Vec::new(&env);
     for id in 0..105 {
         ids.push_back(id);
     }
@@ -45,16 +45,16 @@ fn open_disputes_pages_are_capped_and_handle_empty_ranges() {
         env.storage().persistent().set(&DataKey::OpenDisputes, &ids);
     });
 
-    let page = f.client.get_open_disputes(0, u32::MAX);
+    let page = f.client.get_open_disputes(&0, &u32::MAX);
     assert_eq!(page.len(), MAX_OPEN_DISPUTES_PAGE_LIMIT);
     assert_eq!(page.get(0), Some(0));
     assert_eq!(page.get(MAX_OPEN_DISPUTES_PAGE_LIMIT - 1), Some(99));
     assert_eq!(
-        f.client.get_open_disputes(100, 100),
+        f.client.get_open_disputes(&100, &100),
         Vec::from_array(&env, [100, 101, 102, 103, 104])
     );
-    assert!(f.client.get_open_disputes(0, 0).is_empty());
-    assert!(f.client.get_open_disputes(u32::MAX, 1).is_empty());
+    assert!(f.client.get_open_disputes(&0, &0).is_empty());
+    assert!(f.client.get_open_disputes(&u32::MAX, &1).is_empty());
 }
 
 #[test]
@@ -68,5 +68,5 @@ fn resolving_one_dispute_preserves_other_index_entries() {
     f.client.dispute(&second, &f.owner, &String::from_str(&env, "Second"));
     f.client.resolve_dispute(&first, &true);
 
-    assert_eq!(f.client.get_open_disputes(0, 100), Vec::from_array(&env, [second]));
+    assert_eq!(f.client.get_open_disputes(&0, &100), Vec::from_array(&env, [second]));
 }
