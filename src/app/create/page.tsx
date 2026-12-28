@@ -21,7 +21,7 @@ import {
 } from '@/lib/commitments';
 import { useWallet } from '@/components/WalletProvider';
 import { useProtocolStatus } from '@/components/ProtocolStatusProvider';
-import { getActionPauseReason } from '@/lib/soroban/protocol-policy';
+import { getActionPauseReason, isActionBlocked } from '@/lib/soroban/protocol-policy';
 import { explorerContractUrl, explorerTx } from '@/lib/config';
 import { useNetwork } from '@/components/NetworkProvider';
 import { useProtocolParams } from '@/lib/protocol';
@@ -68,6 +68,7 @@ export default function CreatePage() {
   const { config, isContractConfigured } = useNetwork();
   const protocolStatus = useProtocolStatus();
   const isPaused = protocolStatus.status === 'ok' && protocolStatus.paused;
+  const createBlocked = isActionBlocked('create_commitment', isPaused);
   const pauseReason = getActionPauseReason('create_commitment', isPaused);
   const { params, loading: paramsLoading, isFallback } = useProtocolParams();
   const [step, setStep] = useState(0);
@@ -188,7 +189,7 @@ export default function CreatePage() {
   }
 
   async function submit() {
-    if (pending || !canReview) return;
+    if (pending || !canReview || createBlocked) return;
 
     if (!useOnChain) {
       const c = buildCommitment(newId(), null);
@@ -568,7 +569,7 @@ export default function CreatePage() {
               {t('create.btn.back')}
             </button>
             <div className="row end wrap" style={{ gap: '12px', alignItems: 'center' }}>
-              {useOnChain && isPaused && (
+              {createBlocked && (
                 <span className="err small" role="status">
                   {pauseReason}
                 </span>
@@ -576,9 +577,9 @@ export default function CreatePage() {
               {!unfundedCommitment && (
                 <button
                   className="btn btn-primary"
-                  disabled={!agree || Boolean(pending) || (useOnChain && isPaused) || !canReview}
+                  disabled={!agree || Boolean(pending) || createBlocked || !canReview}
                   onClick={submit}
-                  title={useOnChain && isPaused ? pauseReason : undefined}
+                  title={createBlocked ? pauseReason : undefined}
                 >
                   {pending === 'creating'
                     ? t('create.btn.creating')
