@@ -76,6 +76,7 @@ function mockFixtureQueue() {
     const found = fixture.disputes[key];
     return found ? toDisputeRecord(found) : null;
   });
+  vi.spyOn(escrowModule, 'getOpenDisputes').mockResolvedValue(null);
 }
 
 beforeEach(() => {
@@ -149,6 +150,22 @@ describe('AdminDisputesPage', () => {
     expect(eventsModule.fetchEscrowEvents).toHaveBeenCalledWith({
       filters: { kind: 'dispute' },
     });
+    expect(escrowModule.getOpenDisputes).toHaveBeenCalledWith(0, 100);
+  });
+
+  it('uses the paginated open-dispute index without scanning events', async () => {
+    mockConnectedWallet(ADMIN_ADDRESS, 'connected');
+    vi.spyOn(escrowModule, 'getOpenDisputes')
+      .mockResolvedValueOnce(Array.from({ length: 100 }, () => '101'))
+      .mockResolvedValueOnce(['104']);
+
+    render(<AdminDisputesPage />);
+
+    await screen.findByText('#101');
+    expect(screen.getByText('#104')).toBeDefined();
+    expect(escrowModule.getOpenDisputes).toHaveBeenNthCalledWith(1, 0, 100);
+    expect(escrowModule.getOpenDisputes).toHaveBeenNthCalledWith(2, 100, 100);
+    expect(eventsModule.fetchEscrowEvents).not.toHaveBeenCalled();
   });
 
   it('renders reason containing <img onerror> as escaped plain text in queue and drawer', async () => {
@@ -178,13 +195,7 @@ describe('AdminDisputesPage', () => {
 
   it('shows empty queue state when no open disputes exist', async () => {
     mockConnectedWallet(ADMIN_ADDRESS, 'connected');
-    vi.spyOn(eventsModule, 'fetchEscrowEvents').mockResolvedValue({
-      events: [],
-      latestLedger: 50200,
-      rawCount: 0,
-      hasMore: false,
-      olderEventsAvailable: false,
-    });
+    vi.spyOn(escrowModule, 'getOpenDisputes').mockResolvedValue([]);
 
     render(<AdminDisputesPage />);
 

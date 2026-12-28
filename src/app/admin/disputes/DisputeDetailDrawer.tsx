@@ -44,7 +44,7 @@ export function DisputeDetailDrawer({
 
   if (!item) return null;
 
-  const rawReason = item.dispute?.reasonText || item.disputeEvent.description || '';
+  const rawReason = item.dispute?.reasonText || item.disputeEvent?.description || '';
   const truncated = truncateReason(rawReason, DRAWER_REASON_PREVIEW_LIMIT, false);
   const displayedReason = expanded ? rawReason.trim() : truncated.text;
   const category = item.dispute?.reasonCategory ?? DisputeCategory.Other;
@@ -52,8 +52,10 @@ export function DisputeDetailDrawer({
     DISPUTE_CATEGORY_LABELS[category] ?? DISPUTE_CATEGORY_LABELS[DisputeCategory.Other];
   const disputedSeconds = item.dispute
     ? Math.floor(item.dispute.disputedAt.getTime() / 1000)
-    : Math.floor(new Date(item.disputeEvent.at).getTime() / 1000);
-  const disputedBy = item.dispute?.disputedBy || item.disputeEvent.owner || item.commitment.owner;
+    : item.disputeEvent
+      ? Math.floor(new Date(item.disputeEvent.at).getTime() / 1000)
+      : 0;
+  const disputedBy = item.dispute?.disputedBy || item.disputeEvent?.owner || item.commitment.owner;
   const penaltyPercent = (item.commitment.penaltyBps / 100).toFixed(2);
 
   return (
@@ -158,7 +160,7 @@ export function DisputeDetailDrawer({
                   : 'Unknown'}
               </span>
             </li>
-            {item.disputeEvent.txHash && (
+            {item.disputeEvent?.txHash && (
               <li>
                 <span>Dispute Event Tx</span>
                 <a

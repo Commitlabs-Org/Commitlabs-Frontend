@@ -1,6 +1,6 @@
 import { fetchEscrowEvents, type DecodedEscrowEvent } from '@/lib/soroban/events';
 import { getCommitment, type OnChainCommitment } from '@/lib/soroban/read';
-import { getDispute, type DisputeRecord } from '@/lib/soroban/escrow';
+import { getDispute, getOpenDisputes, type DisputeRecord } from '@/lib/soroban/escrow';
 
 export const QUEUE_REASON_PREVIEW_LIMIT = 120;
 export const DRAWER_REASON_PREVIEW_LIMIT = 400;
@@ -9,7 +9,7 @@ export interface DisputedCommitmentItem {
   commitmentId: string;
   commitment: OnChainCommitment;
   dispute: DisputeRecord | null;
-  disputeEvent: DecodedEscrowEvent;
+  disputeEvent: DecodedEscrowEvent | null;
 }
 
 export interface TruncatedReason {
@@ -43,33 +43,54 @@ export function truncateReason(
 }
 
 /**
- * Builds the admin queue of currently disputed commitments by reading `dispute`
- * events and hydrating each unique commitment via `get_commitment` and
- * `get_dispute`. Commitments whose current on-chain status is no longer
- * `Disputed` (e.g. already `Released` or `Refunded`) are excluded.
+ * Builds the admin queue from the contract's open-dispute index, then hydrates
+ * each unique commitment via `get_commitment` and `get_dispute`. Older
+ * deployments fall back to `dispute` events. Commitments whose current
+ * on-chain status is no longer `Disputed` are excluded.
  */
 export async function loadDisputedCommitments(): Promise<DisputedCommitmentItem[]> {
-  const { events } = await fetchEscrowEvents({
-    filters: { kind: 'dispute' },
-  });
+  const entries = new Map<string, DecodedEscrowEvent | null>();
+  let start = 0;
+  const pageLimit = 100;
+  let indexAvailable = true;
 
-  // Deduplicate by commitmentId, keeping the most recent dispute event per commitment.
-  const latestEventById = new Map<string, DecodedEscrowEvent>();
-  for (const event of events) {
-    const id = event.commitmentId?.trim();
-    if (!id || !/^\d+$/.test(id)) continue;
-    const existing = latestEventById.get(id);
-    if (!existing || event.ledger >= existing.ledger) {
-      latestEventById.set(id, event);
+  while (indexAvailable) {
+    const page = await getOpenDisputes(start, pageLimit);
+    if (page === null) {
+      indexAvailable = false;
+      break;
+    }
+    for (const id of page) {
+      if (/^\d+$/.test(id) && !entries.has(id)) {
+        entries.set(id, null);
+      }
+    }
+    if (page.length < pageLimit) break;
+    start += page.length;
+  }
+
+  if (!indexAvailable) {
+    const { events } = await fetchEscrowEvents({
+      filters: { kind: 'dispute' },
+    });
+    entries.clear();
+
+    for (const event of events) {
+      const id = event.commitmentId?.trim();
+      if (!id || !/^\d+$/.test(id)) continue;
+      const existing = entries.get(id);
+      if (!existing || event.ledger >= existing.ledger) {
+        entries.set(id, event);
+      }
     }
   }
 
-  if (latestEventById.size === 0) {
+  if (entries.size === 0) {
     return [];
   }
 
   const settled = await Promise.allSettled(
-    Array.from(latestEventById.entries()).map(async ([commitmentId, disputeEvent]) => {
+    Array.from(entries.entries()).map(async ([commitmentId, disputeEvent]) => {
       const [commitment, dispute] = await Promise.all([
         getCommitment(commitmentId),
         getDispute(commitmentId).catch(() => null),
@@ -92,10 +113,14 @@ export async function loadDisputedCommitments(): Promise<DisputedCommitmentItem[
 
   // Sort newest disputes first.
   activeDisputes.sort((a, b) => {
-    const timeA = a.dispute?.disputedAt.getTime() ?? 0;
-    const timeB = b.dispute?.disputedAt.getTime() ?? 0;
+    const timeA =
+      a.dispute?.disputedAt.getTime() ??
+      (a.disputeEvent ? new Date(a.disputeEvent.at).getTime() : 0);
+    const timeB =
+      b.dispute?.disputedAt.getTime() ??
+      (b.disputeEvent ? new Date(b.disputeEvent.at).getTime() : 0);
     if (timeA !== timeB) return timeB - timeA;
-    return b.disputeEvent.ledger - a.disputeEvent.ledger;
+    return (b.disputeEvent?.ledger ?? 0) - (a.disputeEvent?.ledger ?? 0);
   });
 
   return activeDisputes;
