@@ -5,6 +5,7 @@ import { useWallet } from '@/components/WalletProvider';
 import { shortAddress } from '@/lib/format';
 import { explorerContractUrl } from '@/lib/config';
 import { CopyButton } from '@/components/CopyButton';
+import { useNetwork } from '@/components/NetworkProvider';
 import {
   fetchEscrowEvents,
   DecodedEscrowEvent,
@@ -12,6 +13,7 @@ import {
   MAX_EVENTS_IN_MEMORY,
 } from '@/lib/soroban/events';
 import { describeEvent } from '@/lib/soroban/event-payloads';
+import { activityCsvFilename, eventsToCsv } from '@/lib/csv';
 import { POLL_INTERVAL_MS } from './constants';
 
 const EVENT_KINDS = [
@@ -53,6 +55,7 @@ const PAGE_LIMIT = 30;
 
 export default function ActivityPage() {
   const { address } = useWallet();
+  const { network } = useNetwork();
   const [events, setEvents] = useState<DecodedEscrowEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -243,6 +246,19 @@ export default function ActivityPage() {
     };
   }, [livePaused, pollLatestEvents]);
 
+  const handleExportCsv = useCallback(() => {
+    if (events.length === 0) return;
+    const blob = new Blob([eventsToCsv(events)], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = activityCsvFilename(network);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }, [events, network]);
+
   return (
     <section className="container pad-y">
       <div className="between row mb">
@@ -290,7 +306,7 @@ export default function ActivityPage() {
             : 'Live updates active'}
       </div>
 
-      <div className="card row between mb filter-bar">
+      <div className="card row between wrap mb filter-bar">
         <div className="row gap">
           <label className="filter-label">
             <span>Filter Kind:</span>
@@ -323,6 +339,23 @@ export default function ActivityPage() {
             />
             <span>Owner = me {address ? `(${shortAddress(address)})` : '(connect wallet)'}</span>
           </label>
+        </div>
+
+        <div className="row gap">
+          <span id="csv-export-hint" className="small muted">
+            {events.length > 0
+              ? `Exports only the ${events.length} loaded ${events.length === 1 ? 'event' : 'events'} shown below.`
+              : 'No loaded events to export.'}
+          </span>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={handleExportCsv}
+            disabled={events.length === 0}
+            aria-describedby="csv-export-hint"
+          >
+            Export CSV
+          </button>
         </div>
       </div>
 

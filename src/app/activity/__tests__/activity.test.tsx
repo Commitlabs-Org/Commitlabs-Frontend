@@ -459,4 +459,142 @@ describe('ActivityPage Component', () => {
       expect(adminGroup?.querySelector(`option[value="${kind}"]`)).not.toBeNull();
     }
   });
+
+  it('button disabled when empty', async () => {
+    vi.spyOn(eventsLib, 'fetchEscrowEvents').mockResolvedValue({
+      events: [],
+      latestLedger: 1010,
+      rawCount: 0,
+      hasMore: false,
+      olderEventsAvailable: false,
+    });
+
+    render(<ActivityPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/No events found matching criteria/i)).toBeDefined();
+    });
+
+    const exportButton = screen.getByRole('button', { name: 'Export CSV' }) as HTMLButtonElement;
+    expect(exportButton.disabled).toBe(true);
+    expect(exportButton.getAttribute('aria-describedby')).toBe('csv-export-hint');
+    expect(screen.getByText(/No loaded events to export/i)).toBeDefined();
+  });
+
+  it('Export CSV downloads the loaded filtered events with a Blob URL that is revoked afterwards', async () => {
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    const createObjectURL = vi.fn((_blob: Blob): string => 'blob:activity-csv');
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: createObjectURL,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: revokeObjectURL,
+    });
+
+    let downloadedName = '';
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloadedName = this.download;
+      });
+
+    const filteredEvent = {
+      id: 'ev-fund-1',
+      kind: 'fund',
+      commitmentId: '777',
+      owner: 'GABCD1234567890ABCDEFGHIJKLMNOPQRST',
+      amount: '9007199254740993',
+      description: 'note, with "quotes"',
+      payload: { kind: 'unknown' as const },
+      ledger: 1015,
+      txHash: '0xhashfund',
+      at: '2026-03-01T10:15:00Z',
+    };
+
+    const fetchSpy = vi
+      .spyOn(eventsLib, 'fetchEscrowEvents')
+      .mockResolvedValueOnce({
+        events: mockEvents,
+        cursor: 'cursor-1',
+        latestLedger: 1010,
+        rawCount: 2,
+        hasMore: false,
+        olderEventsAvailable: false,
+      })
+      .mockResolvedValueOnce({
+        events: [filteredEvent],
+        cursor: 'cursor-2',
+        latestLedger: 1015,
+        rawCount: 1,
+        hasMore: false,
+        olderEventsAvailable: false,
+      });
+
+    try {
+      render(<ActivityPage />);
+      await screen.findByText('create_commitment');
+
+      fireEvent.change(
+        screen.getByRole('combobox', { name: /Filter events by kind/i }),
+        { target: { value: 'fund' } }
+      );
+      await screen.findByText('777');
+
+      expect(fetchSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          filters: expect.objectContaining({ kind: 'fund' }),
+        })
+      );
+
+      const exportButton = screen.getByRole('button', {
+        name: 'Export CSV',
+      }) as HTMLButtonElement;
+      expect(exportButton.disabled).toBe(false);
+      expect(screen.getByText(/Exports only the 1 loaded event shown below/i)).toBeDefined();
+
+      fireEvent.click(exportButton);
+
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:activity-csv');
+      expect(downloadedName).toMatch(
+        /^commitlabs-activity-testnet-\d{4}-\d{2}-\d{2}\.csv$/
+      );
+
+      const blob = createObjectURL.mock.calls[0][0] as Blob;
+      expect(blob.type).toBe('text/csv;charset=utf-8');
+      const text = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(blob);
+      });
+      expect(text).toContain(
+        'ledger,at,kind,commitment_id,owner,amount,tx_hash,description'
+      );
+      expect(text).toContain('777');
+      expect(text).toContain('9007199254740993');
+      expect(text).toContain('"note, with ""quotes"""');
+      expect(text).not.toContain('create_commitment');
+      expect(text).not.toContain('0xhash1');
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalCreate,
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalRevoke,
+      });
+      clickSpy.mockRestore();
+    }
+  });
 });
